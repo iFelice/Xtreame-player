@@ -449,7 +449,18 @@ fun FilmSection(
                                     }
                                 }
                                 .onPreviewKeyEvent { event ->
-                                    if (event.key == Key.DirectionLeft && isLeftEdge) {
+                                    // Solo alla **pressione**: il rilascio dello
+                                    // stesso tasto arriva alla card su cui il
+                                    // focus è appena arrivato, e da lì (bordo
+                                    // sinistro) sposterebbe il focus sulla
+                                    // colonna con un tocco solo: dalla seconda
+                                    // colonna si saltava direttamente alle
+                                    // categorie, senza fermarsi sulla prima.
+                                    if (
+                                        event.type == KeyEventType.KeyDown &&
+                                        event.key == Key.DirectionLeft &&
+                                        isLeftEdge
+                                    ) {
                                         categoryExpanded = true
                                         pendingCategoryFocus = debouncedCategoryId
                                         true

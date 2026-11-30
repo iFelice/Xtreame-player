@@ -348,7 +348,15 @@ fun SerieSection(
                                     }
                                 }
                                 .onPreviewKeyEvent { event ->
-                                    if (event.key == Key.DirectionLeft && isLeftEdge) {
+                                    // Solo alla **pressione**, come in Film: con
+                                    // il rilascio il focus della card appena
+                                    // raggiunta (bordo sinistro) saltava alla
+                                    // colonna con un tocco solo.
+                                    if (
+                                        event.type == KeyEventType.KeyDown &&
+                                        event.key == Key.DirectionLeft &&
+                                        isLeftEdge
+                                    ) {
                                         categoryExpanded = true
                                         pendingCategoryFocus = debouncedCategoryId
                                         true
