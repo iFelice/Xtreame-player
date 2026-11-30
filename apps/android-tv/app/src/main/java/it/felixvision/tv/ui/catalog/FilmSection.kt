@@ -124,6 +124,9 @@ fun FilmSection(
     var detailError by remember { mutableStateOf<String?>(null) }
     var retryKey by remember { mutableStateOf(0) }
     var categoryExpanded by remember { mutableStateOf(true) }
+    // Film della lista M3U con il menù dei comandi aperto (pressione lunga).
+    // Una voce per volta: la finestra si chiude prima di aprirne un'altra.
+    var cardMenuFilm by remember { mutableStateOf<VodStream?>(null) }
 
     LaunchedEffect(focusedCategoryId) {
         delay(300L)
@@ -478,7 +481,18 @@ fun FilmSection(
                                         runCatching { sortButtonFocus.requestFocus() }.isSuccess
                                     } else false
                                 }
-                                .fvpLongPress { onLongPressFilm(film) },
+                                .fvpLongPress {
+                                    if (SourceIds.isScoped(film.streamId)) {
+                                        // Liste M3U: OK avvia subito il video e
+                                        // la scheda di dettaglio non si apre,
+                                        // quindi i suoi due comandi vivono nel
+                                        // menù della pressione lunga.
+                                        restoreHelper.onOpen(film.streamId, index)
+                                        cardMenuFilm = film
+                                    } else {
+                                        onLongPressFilm(film)
+                                    }
+                                },
                             scale = CardDefaults.scale(focusedScale = 1.04f),
                             border = CardDefaults.border(focusedBorder = Border(BorderStroke(2.dp, FvpColors.GreenFocus))),
                             colors = CardDefaults.colors(containerColor = FvpColors.Surface),
@@ -614,6 +628,31 @@ fun FilmSection(
                 )
             },
             refocusTick = refocusTick,
+        )
+    }
+
+    cardMenuFilm?.let { film ->
+        val watched = progress[ProgressKeys.movie(film.streamId)]?.isWatched == true
+        FilmCardMenuDialog(
+            title = film.name,
+            isFavorite = favorites.any { it.id == "vod_${film.streamId}" },
+            isWatched = watched,
+            scale = scale,
+            onToggleFavorite = {
+                cardMenuFilm = null
+                onLongPressFilm(film)
+                restoreHelper.onClose()
+            },
+            onToggleWatched = {
+                cardMenuFilm = null
+                // Durata ignota per le voci delle liste: basta il contrassegno.
+                onToggleWatched(film, !watched, 0L)
+                restoreHelper.onClose()
+            },
+            onDismiss = {
+                cardMenuFilm = null
+                restoreHelper.onClose()
+            },
         )
     }
 }

@@ -457,7 +457,13 @@ Le voci delle liste si riproducono dall'indirizzo diretto, senza pannello
 Xtream. OK su una card **avvia subito** il video (nessuna scheda di dettaglio),
 con la coda della categoria: Successivo/Precedente scorrono le voci in ordine di
 file, a fine video si passa da solo alla successiva e dopo l'ultima si torna al
-catalogo. La pressione lunga di OK aggiunge o toglie la voce dai preferiti.
+catalogo. La pressione lunga di OK apre il **menù dei comandi** della card: la
+riga Preferiti ("★ Aggiungi ai Preferiti" / "★ Rimuovi dai Preferiti") e la riga
+del visto ("Segna come visto" / "Segna come non visto"), ciascuna con lo stato di
+adesso; Indietro chiude senza cambiare nulla. Serve perché qui OK avvia subito il
+video e la scheda di dettaglio non si apre mai: senza il menù i due comandi
+sarebbero irraggiungibili. Le voci dell'account Xtream non cambiano: la loro
+scheda ha già i due pulsanti e la pressione lunga resta il Preferiti immediato.
 
 Ogni voce delle liste può portare le direttive `#EXTVLCOPT` che i player di
 riferimento usano per farsi riconoscere dal server (`http-user-agent`,
@@ -653,7 +659,9 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
   sottile tra 30 s e 90%; riprendendo un contenuto iniziato compare "Riprendi da mm:ss" /
   "Dall'inizio" con focus su Riprendi.
 - **Visto/non visto a mano**: nella scheda film il pulsante "Segna come visto"/"Segna come
-  non visto" dopo Preferiti; negli episodi la pressione lunga su OK alterna lo stato con il
+  non visto" dopo Preferiti; per le voci delle **liste M3U**, che non aprono la scheda, la
+  stessa voce sta nel menù della pressione lunga sulla card; negli episodi la pressione lunga
+  su OK alterna lo stato con il
   messaggio "Segnato come visto"/"Segnato come non visto". "Visto" salva la posizione alla
   durata nota (solo il contrassegno se la durata è ignota), "non visto" cancella la voce:
   occhio, barra e "Riprendi" spariscono subito.
@@ -908,6 +916,7 @@ simulato e implementazioni finte per cifrario e preferenze:
 | `CacheCleanupTest` | cartelle vere senza Robolectric: conteggio di immagini, aggiornamenti e cache in memoria, APK in uso escluso, cartelle mancanti, arrotondamento dei megabyte |
 | `SettingsCacheCleanupTest` | "Svuota cache immagini" con file finti nelle due cartelle: si svuotano tranne l'APK in uso, il messaggio riporta i MB liberati, il catalogo salvato in `filesDir` resta intatto e si rilegge |
 | `CategoryConfirmFocusTest` | OK su una categoria di Film, Serie e Live, con l'orologio fermo sotto i 300 ms del debounce: la categoria cambia subito, il focus va alla prima copertina o al primo canale, la voce risulta selezionata finché la colonna resta aperta; con la categoria vuota il focus resta sulla voce e la colonna resta aperta (Robolectric, un solo `setContent` per test) |
+| `FilmCardMenuTest` | menù della pressione lunga sulle card film: sulle voci delle liste apre Preferiti e Visto/non visto con l'etichetta dello stato attuale, "Segna come non visto" toglie il segno e l'occhio, la riga Preferiti chiama il preferito, sulle voci Xtream la pressione lunga resta il preferito immediato senza menù |
 | `GridLeftEdgeFocusTest` | freccia sinistra nella griglia di Film e Serie: la pressione sposta di una colonna (dalla seconda alla prima), il rilascio dello stesso tocco non sposta più il focus sulla colonna delle categorie, il tocco unico si ferma sulla prima colonna e dal bordo sinistro la colonna delle categorie si apre ancora |
 | `NovitaCategoryTest` | la categoria locale è "NOVITÀ" (maiuscola accentata) e il menu laterale resta "Novità", oltre a ordine e filtro delle categorie |
 | `CatalogSortingTest` | ordinamento puro delle categorie: data di aggiunta in secondi e millisecondi, data assente in fondo, parità per identificativo decrescente, A-Z con maiuscole e accenti ("Èlite", "elite", "Zorro", "àmbito"), Anno dal campo `year`, dall'anno tra parentesi nel titolo e senza anno, serie con `lastModified` e `releaseDate`, ciclo dei tre ordini e preferenza per categoria con valore non valido che vale "aggiunta" (JVM, nessun emulatore) |

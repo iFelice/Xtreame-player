@@ -59,7 +59,7 @@ object FilmSourceDialogTexts {
 }
 
 /** Consuma Indietro sulla radice del Dialog e chiude solo al rilascio. */
-private fun Modifier.closeOnBack(onDismiss: () -> Unit): Modifier =
+internal fun Modifier.closeOnBack(onDismiss: () -> Unit): Modifier =
     onPreviewKeyEvent { event ->
         if (event.key != Key.Back) return@onPreviewKeyEvent false
         when (event.type) {
