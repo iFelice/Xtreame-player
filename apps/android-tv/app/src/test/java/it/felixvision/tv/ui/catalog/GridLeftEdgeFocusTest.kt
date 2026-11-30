@@ -6,11 +6,11 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.isFocused
-import androidx.compose.ui.test.isNotFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -77,6 +77,16 @@ class GridLeftEdgeFocusTest {
 
     private val serieTags = series.map { "serie_${it.seriesId}" }.toSet()
 
+    /**
+     * "Il nodo non ha il focus". Compose scrive `Focused` solo sui nodi che ce
+     * l'hanno, quindi il confronto con `false` fallisce anche quando il nodo è
+     * semplicemente senza focus: si nega il valore.
+     */
+    private fun hasNoFocus(): SemanticsMatcher =
+        SemanticsMatcher("senza focus") { node ->
+            node.config.getOrNull(SemanticsProperties.Focused) != true
+        }
+
     /** Tag del nodo che ha il focus in questo momento. */
     private fun focusedTag(): String? =
         rule.onAllNodes(isFocused(), useUnmergedTree = true)
@@ -125,14 +135,14 @@ class GridLeftEdgeFocusTest {
         rule.onNodeWithTag(second).performKeyInput { keyDown(Key.DirectionLeft) }
         rule.waitForIdle()
         assertEquals("la pressione deve spostare di una colonna", first, focusedTag())
-        rule.onNodeWithTag("film_category_001").assert(isNotFocused())
+        rule.onNodeWithTag("film_category_001").assert(hasNoFocus())
 
         // Rilascio dello stesso tasto: **non** deve spostare il focus sulla
         // colonna delle categorie. È il difetto che questo test difende.
         rule.onNodeWithTag(first).performKeyInput { keyUp(Key.DirectionLeft) }
         rule.waitForIdle()
         assertEquals("il rilascio non deve spostare il focus", first, focusedTag())
-        rule.onNodeWithTag("film_category_001").assert(isNotFocused())
+        rule.onNodeWithTag("film_category_001").assert(hasNoFocus())
 
         // Il gesto intero, come lo manda un telecomando (pressione + rilascio):
         // stesso risultato, si ferma sulla prima colonna.
@@ -179,12 +189,12 @@ class GridLeftEdgeFocusTest {
         rule.onNodeWithTag(second).performKeyInput { keyDown(Key.DirectionLeft) }
         rule.waitForIdle()
         assertEquals("la pressione deve spostare di una colonna", first, focusedTag())
-        rule.onNodeWithTag("serie_category_001").assert(isNotFocused())
+        rule.onNodeWithTag("serie_category_001").assert(hasNoFocus())
 
         rule.onNodeWithTag(first).performKeyInput { keyUp(Key.DirectionLeft) }
         rule.waitForIdle()
         assertEquals("il rilascio non deve spostare il focus", first, focusedTag())
-        rule.onNodeWithTag("serie_category_001").assert(isNotFocused())
+        rule.onNodeWithTag("serie_category_001").assert(hasNoFocus())
 
         // Tocco unico (pressione + rilascio) dalla seconda colonna: si ferma
         // sulla prima, come in Film.
