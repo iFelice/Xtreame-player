@@ -7,6 +7,9 @@ coverage/
 *.log
 .env*
 !.env.example
+# URL pubblico del relay di abbinamento per la build statica (non è un segreto:
+# è già presente nell'APK e nel JavaScript del sito). Deve restare nel repo.
+!.env.production
 
 # Elenco locale dei provider abilitati al proxy (generato a runtime)
 data/allowed-hosts.json

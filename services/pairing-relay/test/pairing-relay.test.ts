@@ -891,6 +891,33 @@ describe('services/pairing-relay', () => {
     expect(noOriginRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
 
+  it('allows the InfinityFree site origin over HTTP only', async () => {
+    const { fetch } = createTestHarness({
+      allowedOrigins:
+        'http://localhost:3000,http://192.168.1.139:3000,http://felixvp.rf.gd',
+    });
+
+    // The static site is served over HTTP (HTTPS is redirected to HTTP).
+    const allowedRes = await fetch(
+      new Request('https://relay.example.workers.dev/healthz', {
+        headers: { Origin: 'http://felixvp.rf.gd' },
+      }),
+    );
+    expect(allowedRes.status).toBe(200);
+    expect(allowedRes.headers.get('Access-Control-Allow-Origin')).toBe(
+      'http://felixvp.rf.gd',
+    );
+
+    // The HTTPS variant is not in ALLOWED_ORIGINS and stays rejected.
+    const httpsRes = await fetch(
+      new Request('https://relay.example.workers.dev/healthz', {
+        headers: { Origin: 'https://felixvp.rf.gd' },
+      }),
+    );
+    expect(httpsRes.status).toBe(403);
+    expect(httpsRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
   it('resolves codes on GET /api/rubrica/:code and limits to 20 requests per minute per IP', async () => {
     const now = 100_000;
     const { fetch } = createTestHarness({
