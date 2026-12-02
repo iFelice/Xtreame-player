@@ -534,15 +534,19 @@ fun PlayerScreen(
                                         // Con il pannello aperto e il focus sul
                                         // volume, Su/Giù cambiano il livello.
                                         volumeIsTarget -> engine.changeVolume(1)
-                                        session.source is PlaybackSource.Live && !state.isReplay -> engine.onUp()
-                                        // La barra appare senza mettere in pausa; il focus
-                                        // entra sulla barra di avanzamento dopo il frame.
-                                        else -> {
-                                            engine.showControls()
-                                            playerScope.launch {
-                                                withFrameNanos { }
-                                                runCatching { progressFocus.requestFocus() }
-                                            }
+                                        else -> when (
+                                            PlayerArrowKeys.action(
+                                                arrow = PlayerArrow.UP,
+                                                liveSource = session.source is PlaybackSource.Live,
+                                                replay = state.isReplay,
+                                            )
+                                        ) {
+                                            PlayerArrowAction.LIVE_PREVIOUS_CHANNEL -> engine.onUp()
+                                            // Film ed episodi: Su apre il pannello
+                                            // del volume (poi Su/Giù regolano il
+                                            // livello finché il focus resta lì).
+                                            PlayerArrowAction.VOD_OPEN_VOLUME_PANEL -> engine.openVolumePanel()
+                                            else -> Unit
                                         }
                                     }
                                     true
@@ -550,11 +554,28 @@ fun PlayerScreen(
                                 Key.DirectionDown -> {
                                     when {
                                         volumeIsTarget -> engine.changeVolume(-1)
-                                        state.controlsVisible && session.source !is PlaybackSource.Live ->
-                                            audioFocus.requestFocus()
-                                        session.source is PlaybackSource.Live && !state.isReplay -> engine.onDown()
-                                        // Film ed episodi: barra chiusa, Giù apre il volume.
-                                        else -> engine.openVolumePanel()
+                                        else -> when (
+                                            PlayerArrowKeys.action(
+                                                arrow = PlayerArrow.DOWN,
+                                                liveSource = session.source is PlaybackSource.Live,
+                                                replay = state.isReplay,
+                                            )
+                                        ) {
+                                            PlayerArrowAction.LIVE_NEXT_CHANNEL -> engine.onDown()
+                                            // Film ed episodi: Giù apre la barra comandi
+                                            // senza mettere in pausa e porta il focus
+                                            // sulla barra di avanzamento (da lì Giù
+                                            // ancora va ad Audio). Se la barra era già
+                                            // aperta, il focus ci entra comunque.
+                                            PlayerArrowAction.VOD_OPEN_CONTROLS -> {
+                                                engine.showControls()
+                                                playerScope.launch {
+                                                    withFrameNanos { }
+                                                    runCatching { progressFocus.requestFocus() }
+                                                }
+                                            }
+                                            else -> Unit
+                                        }
                                     }
                                     true
                                 }

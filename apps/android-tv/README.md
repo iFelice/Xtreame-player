@@ -595,8 +595,10 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
   `7.1`; accanto, il contrassegno "FFmpeg" quando l'audio passa dal decoder
   dell'estensione (`AnalyticsListener.onAudioDecoderInitialized`). Mappatura in
   `AudioFormatLabels`, funzione pura coperta da test.
-- **Film/episodi**: OK pausa/riprende e mostra la barra (titolo, tempi, avanzamento); Su
-  mostra la barra senza mettere in pausa; la barra si nasconde dopo 5 s senza tasti;
+- **Film/episodi**: OK pausa/riprende e mostra la barra (titolo, tempi, avanzamento); Giù
+  mostra la barra senza mettere in pausa e porta il focus sulla barra di avanzamento, Su
+  apre il pannello del volume (poi Su/Giù regolano il livello finché il focus resta sul
+  volume); la barra si nasconde dopo 5 s senza tasti;
   Sinistra/Destra −10/+10 s con etichetta "+10 s"/"−10 s" per 1,5 s sul lato del tasto e
   somme delle pressioni ravvicinate ("+30 s"); tenendo premuto resta l'accelerazione
   10→30→60 s con la barra visibile; pulsanti Audio e Sottotitoli (voce "Disattivati");
@@ -792,10 +794,11 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
   Il mini-player parte dal livello salvato (mai più a palla dopo che è stato
   abbassato) e i **tasti Volume del telecomando** funzionano anche in Guida TV:
   cambiano il livello, lo salvano e l'anteprima lo segue subito.
-  Nel player il pannello del volume si apre con Giù e **Su/Giù cambiano il
-  livello solo finché il focus è sul volume** (radice del player o pulsante
-  "Volume"): appena il focus va su un altro comando il pannello si chiude e le
-  frecce tornano ai pulsanti, così Su apre di nuovo la barra con la timeline.
+  Nel player il pannello del volume si apre con **Su** (film e serie; nel Live le
+  frecce verticali restano il cambio canale) e **Su/Giù cambiano il livello solo
+  finché il focus è sul volume** (radice del player o pulsante "Volume"): appena
+  il focus va su un altro comando il pannello si chiude e le frecce tornano ai
+  pulsanti, così **Giù** apre di nuovo la barra con la timeline.
   Il pannello si chiude comunque dopo **3 s** senza tasti che agiscano sul
   volume, anche con il focus sul volume: gli altri tasti non rinnovano il
   conteggio.
@@ -862,6 +865,7 @@ simulato e implementazioni finte per cifrario e preferenze:
 | `ServerAddressTest`, `ServerInputTest` | regola "codice o indirizzo" e normalizzazione dell'indirizzo |
 | `QrMatrixTest` | il QR decodifica in `<PAIRING_RELAY_URL>/?code=<PIN>` |
 | `EncryptedCredentialStoreTest` | cifratura dietro interfaccia, nessun dato in chiaro, cancellazione quando la decifratura fallisce |
+| `PlayerArrowKeysTest` | frecce verticali del player: su film ed episodi Su apre il pannello del volume e Giù la barra comandi, nel Live restano il cambio canale, il replay di un programma Live si comporta come un film |
 | `PlayerVolumeKeysTest` | Su/Giù a volume solo con pannello aperto e focus sul volume, chiusura del pannello appena il focus lascia il volume |
 | `SectionSourceSelectionTest`, `FilmSourcePickerTest` | voci della scelta della sorgente solo per le sorgenti con film, apertura sull'ultima usata, ripiego sulla prima se la ricordata non c'è più, riga "Cambia Sorgente" solo con due sorgenti, finestra di scelta con spunta sull'attiva, testo della sorgente non focusabile, nessun badge di sorgente sulle card |
 | `SourceRepositoryCleanupTest` | righe orfane eliminate solo senza dati utente, righe con dati utente conservate e nascoste |
