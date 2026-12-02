@@ -1,0 +1,96 @@
+name: Web app deploy (InfinityFree)
+
+# Deploy manuale della build statica della web app (iPhone/iPad) su
+# InfinityFree: Actions → Web app deploy (InfinityFree) → Run workflow.
+# Carica il contenuto di dist/ nella cartella htdocs via FTP.
+# Secret richiesti: FTP_HOST, FTP_USER, FTP_PASSWORD.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-app-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Installa le dipendenze
+        run: npm install --legacy-peer-deps
+
+      - name: Controlli della web app (lint + test)
+        run: |
+          npm run lint
+          npm run test
+
+      - name: Build statica
+        run: |
+          set -euo pipefail
+          # Vite in modalita' static non carica .env.production da solo:
+          # esporta la variabile dal file (senza stamparla) per la build.
+          set -a
+          . ./.env.production
+          set +a
+          if [[ -z "${VITE_PAIRING_RELAY_URL:-}" ]]; then
+            echo "::error::VITE_PAIRING_RELAY_URL assente in .env.production."
+            exit 1
+          fi
+          npm run build:static
+
+      - name: Verifica il contenuto del dist
+        run: |
+          set -euo pipefail
+          test -f dist/.htaccess
+          grep -Fq 'RewriteCond %{HTTPS} on' dist/.htaccess
+          grep -Fq 'RewriteCond %{HTTP:X-Forwarded-Proto} =https' dist/.htaccess
+          grep -Fq 'RewriteRule ^ http://%{HTTP_HOST}%{REQUEST_URI}' dist/.htaccess
+          relay_host="$(grep '^VITE_PAIRING_RELAY_URL=' .env.production | cut -d= -f2- | sed -E 's#^https?://##; s#/.*$##')"
+          if grep -rq "$relay_host" dist; then
+            echo "URL del relay presente nel dist."
+          else
+            echo "::error::URL del relay assente nel dist."
+            exit 1
+          fi
+
+      - name: Upload del dist su InfinityFree (htdocs) via FTP
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${FTP_HOST:-}" || -z "${FTP_USER:-}" || -z "${FTP_PASSWORD:-}" ]]; then
+            echo "::error::Secret FTP mancanti: configurare FTP_HOST, FTP_USER e FTP_PASSWORD."
+            exit 1
+          fi
+          cd dist
+          # Crea le directory remote (MKD fallisce se esiste: errore ignorato).
+          # Nessuna cancellazione, nemmeno in htdocs: solo upload/sovrascrittura.
+          find . -type d -print0 | while IFS= read -r -d '' dir; do
+            rel="${dir#./}"
+            [[ "$rel" == "." ]] && continue
+            curl -sS --fail --connect-timeout 30 --max-time 120 \
+              --user "$FTP_USER:$FTP_PASSWORD" \
+              -Q "MKD /htdocs/$rel" "ftp://$FTP_HOST/htdocs/$rel/" >/dev/null 2>&1 || true
+          done
+          find . -type f -print0 | while IFS= read -r -d '' file; do
+            rel="${file#./}"
+            if ! curl -sS --fail --connect-timeout 30 --max-time 300 \
+              --user "$FTP_USER:$FTP_PASSWORD" \
+              -T "$file" "ftp://$FTP_HOST/htdocs/$rel" >/dev/null; then
+              echo "::error::Upload FTP fallito: verificare i secret FTP_HOST, FTP_USER e FTP_PASSWORD e riprovare."
+              exit 1
+            fi
+          done
+          echo "Upload completato."
