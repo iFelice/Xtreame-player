@@ -18,6 +18,11 @@ class DrawerSectionsOrderTest {
                 DrawerSection.Film,
                 DrawerSection.Serie,
                 DrawerSection.GuidaTv,
+                // Archivio WebDAV fra Guida TV e Cerca: la voce compare nel
+                // menu solo con almeno un archivio abilitato (altrove il menu
+                // filtra l'elenco).
+
+                DrawerSection.Archivio,
                 DrawerSection.Cerca,
                 DrawerSection.Impostazioni,
             ),

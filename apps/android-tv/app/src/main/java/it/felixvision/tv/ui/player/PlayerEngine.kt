@@ -27,6 +27,9 @@ import it.felixvision.tv.data.catalog.LiveStream
 import it.felixvision.tv.data.channels.MyChannelPlayback
 import it.felixvision.tv.data.continuewatching.ContinueEntry
 import it.felixvision.tv.data.continuewatching.ContinueEpisode
+import it.felixvision.tv.data.archive.ArchiveEntry
+import it.felixvision.tv.data.archive.ArchiveHttpDataSource
+import it.felixvision.tv.data.archive.ArchiveIds
 import it.felixvision.tv.data.epg.EpgProgram
 import it.felixvision.tv.data.epg.CatchupRules
 import it.felixvision.tv.data.playback.AudioFormatLabels
@@ -112,6 +115,17 @@ class PlayerEngine(
     private val movieQueue: List<VodStream> = movieSource?.queue.orEmpty()
     private var movieIndex: Int = movieSource?.startIndex
         ?.coerceIn(0, (movieQueue.size - 1).coerceAtLeast(0))
+        ?: 0
+
+    /**
+     * Video dell'archivio WebDAV: la coda è **la cartella** aperta, quindi
+     * Successivo/Precedente scorrono i video di quella cartella e a fine video
+     * si passa al successivo. Dopo l'ultimo si torna all'elenco.
+     */
+    private val archiveSource: PlaybackSource.Archive? = source as? PlaybackSource.Archive
+    private val archiveQueue: List<ArchiveEntry> = archiveSource?.videos.orEmpty()
+    private var archiveIndex: Int = archiveSource?.startIndex
+        ?.coerceIn(0, (archiveQueue.size - 1).coerceAtLeast(0))
         ?: 0
 
     var state by mutableStateOf(
@@ -634,7 +648,15 @@ class PlayerEngine(
         // Con gli header della lista (`#EXTVLCOPT`) il server riconosce la
         // richiesta: senza, quelle voci rispondono 403.
         val requestHeaders = currentRequestHeaders()
-        val mediaSourceFactory = PlayerNetworkConfig.mediaSourceFactory(
+        val mediaSourceFactory = archiveSession()?.let { archive ->
+            // Archivio: la sorgente dati manda l'intestazione di autenticazione
+            // al solo host dell'archivio e il seek passa dal Range di Media3.
+            PlayerNetworkConfig.mediaSourceFactoryFor(
+                context = context,
+                streamUrl = url,
+                dataSourceFactory = ArchiveHttpDataSource.factory(archive),
+            )
+        } ?: PlayerNetworkConfig.mediaSourceFactory(
             context = context,
             streamUrl = url,
             headers = requestHeaders,
@@ -732,6 +754,10 @@ class PlayerEngine(
                 )
             }
         }
+        // Archivio: l'indirizzo è già assoluto e non contiene credenziali
+        // (viaggiano nell'intestazione della sorgente dati). Non passa da
+        // [StreamUrls.build], che compone indirizzi Xtream.
+        if (source is PlaybackSource.Archive) return currentArchiveVideo()?.url
         val target = when (val currentSource = source) {
             is PlaybackSource.Live -> {
                 val channel = currentLiveChannel() ?: return null
@@ -760,6 +786,8 @@ class PlayerEngine(
                     containerExtension = current.episode.containerExtension,
                 )
             }
+            // L'archivio è già uscito qui sopra.
+            is PlaybackSource.Archive -> return null
         }
         return StreamUrls.build(
             server = session.server,
@@ -773,6 +801,11 @@ class PlayerEngine(
         is PlaybackSource.Live -> null
         is PlaybackSource.Movie -> currentMovie()?.let { ProgressKeys.movie(it.streamId) }
         is PlaybackSource.Series -> currentEpisode()?.let { ProgressKeys.episode(it.episode.id) }
+        // Chiave stabile derivata da archivio + percorso: la ripresa resta
+        // attaccata al file giusto anche dopo un riordino dell'elenco.
+        is PlaybackSource.Archive -> currentArchiveVideo()?.let { video ->
+            ArchiveIds.progressKey(currentSource.archiveId, video.url)
+        }
     }
 
     private fun currentLiveChannel(): LiveStream? =
@@ -808,6 +841,7 @@ class PlayerEngine(
             is PlaybackSource.Live -> PlaybackKind.LIVE
             is PlaybackSource.Movie -> PlaybackKind.MOVIE
             is PlaybackSource.Series -> PlaybackKind.EPISODE
+            is PlaybackSource.Archive -> PlaybackKind.MOVIE
         }
     }
 
@@ -856,7 +890,21 @@ class PlayerEngine(
         is PlaybackSource.Live -> currentLiveChannel()?.name.orEmpty()
         is PlaybackSource.Movie -> currentMovie()?.name?.takeIf { it.isNotBlank() } ?: currentSource.title
         is PlaybackSource.Series -> currentEpisode()?.displayTitle ?: currentSource.playback.title
+        is PlaybackSource.Archive -> currentArchiveVideo()?.name.orEmpty()
     }
+
+    /** Video dell'archivio in onda: la voce della cartella, altrimenti la prima. */
+    private fun currentArchiveVideo(): ArchiveEntry? {
+        val archive = archiveSource ?: return null
+        return archiveQueue.getOrNull(archiveIndex) ?: archive.videos.firstOrNull()
+    }
+
+    /** Vero quando la coda è quella dell'archivio (Successivo/Precedente attivi). */
+    val hasArchiveQueue: Boolean get() = archiveQueue.isNotEmpty()
+
+    /** Archivio della sessione, solo quando la sorgente è un suo video. */
+    private fun archiveSession(): it.felixvision.tv.data.archive.Archive? =
+        if (source is PlaybackSource.Archive) session.archive else null
 
     private fun playerDuration(): Long {
         val duration = exoPlayer?.duration ?: return 0L
@@ -966,6 +1014,10 @@ class PlayerEngine(
                     durationMillis = durationMillis,
                 )
             }
+            // I video dell'archivio hanno la loro ripresa (`arc_…`) ma **non**
+            // entrano in "Continua a guardare"/Riprendi: quella riga è del
+            // catalogo Xtream e delle liste M3U.
+            is PlaybackSource.Archive -> return
         }
     }
 
@@ -1031,6 +1083,54 @@ class PlayerEngine(
         }
         liveIndex = LiveZapping.previous(liveIndex, channels.size)
         switchLiveChannel()
+    }
+
+    /**
+     * Successivo dell'archivio: il video dopo nella stessa cartella. Sull'ultimo
+     * si torna all'elenco (la schermata dell'archivio), senza ricominciare.
+     */
+    fun nextArchive() {
+        if (archiveQueue.isEmpty()) return
+        if (exited || state.hasModalOverlay) return
+        val next = MoviePlaylist.nextIndex(archiveIndex, archiveQueue.size)
+        if (next < 0) {
+            requestExit()
+            return
+        }
+        switchArchive(next)
+    }
+
+    /** Precedente dell'archivio: il video prima; sul primo non fa nulla. */
+    fun previousArchive() {
+        if (archiveQueue.isEmpty()) return
+        if (exited || state.hasModalOverlay) return
+        if (archiveIndex == 0) return
+        switchArchive(MoviePlaylist.previousIndex(archiveIndex, archiveQueue.size))
+    }
+
+    /**
+     * Passa al video [newIndex] della cartella: salva la ripresa di quello che
+     * lascia (chiave `arc_…`) e riapre il player sul nuovo.
+     */
+    private fun switchArchive(newIndex: Int) {
+        if (exited) return
+        val leaving = currentArchiveVideo() ?: return
+        val position = exoPlayer?.currentPosition ?: state.positionMillis
+        val duration = playerDuration().takeIf { it > 0L } ?: state.durationMillis
+        destroyPlayer()
+        if (position > 0L || duration > 0L) {
+            container.applicationScope.launch {
+                persistWatchState(position.coerceAtLeast(0L), duration)
+            }
+        }
+        archiveIndex = newIndex
+        val next = currentArchiveVideo() ?: return
+        if (next.url != leaving.url) {
+            // Un video nuovo parte dall'inizio (o dalla sua ripresa), non dalla
+            // posizione del precedente.
+            state = state.copy(positionMillis = 0L, durationMillis = 0L)
+        }
+        buildPlayer(startPositionMillis = 0L, autoPlay = true)
     }
 
     /** Successivo della categoria M3U; sull'ultima voce si torna indietro. */
@@ -1742,6 +1842,19 @@ class PlayerEngine(
         // l'errore con "Riprova".
         if (isLiveSource) {
             restartLiveAfterStall()
+            return
+        }
+        // Archivio: a fine video si passa subito al successivo della cartella;
+        // dopo l'ultimo si torna all'elenco. La voce lasciata resta salvata
+        // con la sua posizione (fine video) e la chiave `arc_…`.
+        if (archiveQueue.isNotEmpty()) {
+            val next = MoviePlaylist.nextIndex(archiveIndex, archiveQueue.size)
+            saveProgress(completed = true)
+            if (next >= 0) {
+                switchArchive(next)
+            } else {
+                requestExit()
+            }
             return
         }
         // Lista M3U: a fine video si passa subito alla voce successiva della

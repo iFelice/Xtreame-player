@@ -73,6 +73,10 @@ enum class DrawerSection(
     Film("Film", R.drawable.ic_nav_film, FvpColors.FilmActive),
     Serie("Serie", R.drawable.ic_nav_library, FvpColors.SerieActive),
     GuidaTv("Guida TV", R.drawable.ic_nav_tv_guide, FvpColors.ContinuaActive),
+    // Archivio WebDAV: compare fra "Riprendi" (le voci del menu sono quelle di
+    // sempre) e "Cerca", e solo se esiste almeno un archivio abilitato
+    // ([it.felixvision.tv.ui.main.visibleDrawerSections]).
+    Archivio("Archivio", R.drawable.ic_nav_archive, FvpColors.ArchivioActive),
     Cerca("Cerca", R.drawable.ic_nav_search, FvpColors.CercaActive),
     Impostazioni("Impostazioni", R.drawable.ic_nav_settings, FvpColors.ImpostazioniActive),
 }
@@ -88,6 +92,12 @@ fun FvpNavigationDrawer(
     onSelect: (DrawerSection) -> Unit,
     scale: UiScale,
     modifier: Modifier = Modifier,
+    /**
+     * Voci mostrate nel menu, nell'ordine dato. L'Archivio compare solo con
+     * almeno un archivio abilitato: senza, la voce non esiste e il telecomando
+     * non la incontra mai.
+     */
+    sections: List<DrawerSection> = DrawerSection.entries,
     drawerState: DrawerState = rememberDrawerState(initialValue = DrawerValue.Closed),
     contentFocusRequester: FocusRequester = remember { FocusRequester() },
     drawerFocusHandle: DrawerFocusHandle? = null,
@@ -101,7 +111,7 @@ fun FvpNavigationDrawer(
     val density = LocalDensity.current
     val labelStyle = MaterialTheme.typography.titleMedium
     // Measure every label in both displayed weights: selecting an item must not resize the menu.
-    val labelWidthPx = DrawerSection.entries.maxOf { section ->
+    val labelWidthPx = sections.maxOf { section ->
         listOf(FontWeight.Medium, FontWeight.Bold).maxOf { weight ->
             textMeasurer.measure(
                 text = section.label,
@@ -180,7 +190,7 @@ fun FvpNavigationDrawer(
                 Column(
                     verticalArrangement = Arrangement.spacedBy(scale.dp(4f)),
                 ) {
-                    DrawerSection.entries.forEach { section ->
+                    sections.forEach { section ->
                         val isSelected = section == selected
                         // Pallino di aggiornamento disponibile solo su Impostazioni:
                         // è disegno puro, non è focalizzabile e sta dentro la voce,

@@ -18,14 +18,20 @@ import org.junit.Test
 class ContentStateTest {
 
     @Test
-    fun `impostazioni e guida non vengono mai sostituite dagli stati globali`() {
+    fun `impostazioni guida e archivio non vengono mai sostituite dagli stati globali`() {
         assertFalse(tabAcceptsGlobalContentState(DrawerSection.Impostazioni))
         assertFalse(tabAcceptsGlobalContentState(DrawerSection.GuidaTv))
+        // L'Archivio legge il proprio server WebDAV: il catalogo Xtream non
+        // c'entra, quindi gli stati globali del catalogo non lo sostituiscono.
+        assertFalse(tabAcceptsGlobalContentState(DrawerSection.Archivio))
     }
 
     @Test
     fun `le sezioni dei contenuti accettano gli stati globali`() {
-        val sections = DrawerSection.entries - DrawerSection.Impostazioni - DrawerSection.GuidaTv
+        val sections = DrawerSection.entries -
+            DrawerSection.Impostazioni -
+            DrawerSection.GuidaTv -
+            DrawerSection.Archivio
         sections.forEach { section ->
             assertTrue(section.name, tabAcceptsGlobalContentState(section))
         }

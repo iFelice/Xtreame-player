@@ -53,6 +53,8 @@ import androidx.tv.material3.DrawerValue
 import androidx.tv.material3.Text
 import androidx.tv.material3.rememberDrawerState
 import it.felixvision.tv.AppContainer
+import it.felixvision.tv.data.archive.Archive
+import it.felixvision.tv.data.archive.ArchiveEntry
 import it.felixvision.tv.data.catalog.Catalog
 import it.felixvision.tv.data.catalog.Episode
 import it.felixvision.tv.data.catalog.LiveStream
@@ -81,6 +83,7 @@ import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.SourceType
 import it.felixvision.tv.data.update.UpdateCheckState
 import it.felixvision.tv.ui.access.AccessViewModel
+import it.felixvision.tv.ui.archive.ArchiveBrowser
 import it.felixvision.tv.ui.catalog.CatalogViewModel
 import it.felixvision.tv.ui.catalog.CategorySortStore
 import it.felixvision.tv.ui.catalog.FavoritesSection
@@ -135,7 +138,7 @@ import it.felixvision.tv.ui.components.fvpGlassPanel
  * non c'era più modo di riaccendere niente.
  */
 internal fun tabAcceptsGlobalContentState(tab: DrawerSection): Boolean =
-    tab != DrawerSection.Impostazioni && tab != DrawerSection.GuidaTv
+    tab != DrawerSection.Impostazioni && tab != DrawerSection.GuidaTv && tab != DrawerSection.Archivio
 
 /**
  * Costruisce la chiave di un ViewModel legata alla sessione di accesso in
@@ -270,6 +273,44 @@ fun FvpMainScreen(
         sessionId,
     ) {
         value = runCatching { container.sourceRepository.sources() }.getOrDefault(emptyList())
+    }
+
+    // Archivi WebDAV abilitati: la voce "Archivio" del menu esiste solo se ce
+    // n'è almeno uno. Elenco e archivio in uso si rileggono a ogni modifica.
+    val archiveRevision by container.archiveRepository.revision.collectAsState()
+    val archiveSources by produceState(
+        initialValue = emptyList<Archive>(),
+        archiveRevision,
+        sessionId,
+    ) {
+        value = runCatching { container.archiveRepository.enabledArchives() }.getOrDefault(emptyList())
+    }
+    val currentArchive by produceState<Archive?>(
+        initialValue = null,
+        archiveSources,
+        archiveRevision,
+    ) {
+        value = runCatching { container.archiveRepository.current() }.getOrNull()
+    }
+    // Archivio scelto con "Cambia archivio": vale finché si resta nella sezione.
+    var chosenArchiveId by remember(sessionId) { mutableStateOf<String?>(null) }
+    val archiveSection = remember(archiveSources, currentArchive, chosenArchiveId) {
+        archiveSources.firstOrNull { it.id == chosenArchiveId } ?: currentArchive
+    }
+    val archiveSlideshowSeconds by produceState(
+        initialValue = it.felixvision.tv.data.archive.ArchiveSlideshow.DEFAULT_SECONDS,
+        archiveRevision,
+    ) {
+        value = runCatching { container.archiveRepository.slideshowSeconds() }
+            .getOrDefault(it.felixvision.tv.data.archive.ArchiveSlideshow.DEFAULT_SECONDS)
+    }
+    val drawerSections = remember(archiveSources) {
+        visibleDrawerSections(archiveAvailable = archiveSources.isNotEmpty())
+    }
+    // La voce sparisce quando l'ultimo archivio viene spento o rimosso: se era
+    // aperta, si torna a Novità invece di restare su una sezione vuota.
+    LaunchedEffect(drawerSections) {
+        if (selectedTab !in drawerSections) selectedTab = DrawerSection.Novita
     }
 
     val catalogViewModel: CatalogViewModel = viewModel(
@@ -583,6 +624,32 @@ fun FvpMainScreen(
         scope.launch {
             drawerState.setValue(DrawerValue.Open)
         }
+    }
+
+    /**
+     * Sessione del player per un video dell'archivio: la coda è la **cartella**
+     * aperta (Successivo/Precedente) e l'archivio viaggia nella sessione, così
+     * la sorgente dati manda l'autenticazione al solo host dell'archivio.
+     */
+    fun playArchiveVideo(archive: Archive, folderUrl: String, videos: List<ArchiveEntry>, index: Int) {
+        container.applicationScope.launch { container.archiveRepository.rememberUsed(archive.id) }
+        playerSession = PlayerSession(
+            id = System.nanoTime(),
+            server = currentServer,
+            username = currentUsername,
+            password = currentPassword,
+            allowedOutputFormats = allowedOutputFormats,
+            liveFormat = container.playerPreferences.liveStreamFormat,
+            serverTimezone = serverTimezone,
+            source = PlaybackSource.Archive(
+                archiveId = archive.id,
+                archiveName = it.felixvision.tv.data.archive.Archives.displayName(archive),
+                folderUrl = folderUrl,
+                videos = videos,
+                startIndex = index,
+            ),
+            archive = archive,
+        )
     }
 
     fun newPlayerSession(
@@ -965,6 +1032,7 @@ fun FvpMainScreen(
     ) {
     FvpNavigationDrawer(
         selected = selectedTab,
+        sections = drawerSections,
         onSelect = {
             liveCategoryEntry = null
             restoreCategoryFavoriteId = null
@@ -1000,6 +1068,35 @@ fun FvpMainScreen(
                     },
             ) {
                 when {
+                    // Archivio WebDAV: si compone prima dei rami globali, così
+                    // non dipende dal catalogo Xtream (che può non esserci).
+                    selectedTab == DrawerSection.Archivio && archiveSection != null -> {
+                        val active = archiveSection
+                        ArchiveBrowser(
+                            archive = active,
+                            credentials = active.credentials,
+                            archives = archiveSources,
+                            dav = container.davReader,
+                            slideshowSeconds = archiveSlideshowSeconds,
+                            scale = scale,
+                            modifier = Modifier.fillMaxSize().focusRequester(contentFocusRequester),
+                            onExit = {
+                                // Dalla radice si esce: resta la sezione, il
+                                // focus torna alla voce del menu con Indietro.
+                                scope.launch {
+                                    drawerState.setValue(DrawerValue.Open)
+                                    drawerFocusHandle.requestFocus()
+                                }
+                            },
+                            onPlayVideo = { folderUrl, videos, index ->
+                                playArchiveVideo(active, folderUrl, videos, index)
+                            },
+                            onSwitchArchive = { chosen -> chosenArchiveId = chosen.id },
+                            onSlideshowSecondsChange = { seconds ->
+                                scope.launch { container.archiveRepository.setSlideshowSeconds(seconds) }
+                            },
+                        )
+                    }
                     // La Guida riceve esclusivamente il catalogo già filtrato
                     // dai contenuti protetti: mai le liste grezze del provider.
                     selectedTab == DrawerSection.GuidaTv -> GuideTvSection(
@@ -1106,6 +1203,9 @@ fun FvpMainScreen(
                                     modifier = Modifier.fillMaxSize().focusRequester(contentFocusRequester),
                                 )
                                 DrawerSection.GuidaTv -> Unit
+                                // L'Archivio non dipende dal catalogo, quindi
+                                // non arriva mai in questo ramo.
+                                DrawerSection.Archivio -> Unit
                                 DrawerSection.Live -> LiveSection(
                                     initialCategoryId = liveCategoryEntry?.categoryId,
                                     onLongPressCategory = { category ->

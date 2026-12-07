@@ -31,6 +31,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -73,6 +75,7 @@ import it.felixvision.tv.ui.theme.FvpColors
 import it.felixvision.tv.vpn.VpnConfigParseResult
 import it.felixvision.tv.vpn.VpnConfigParser
 import it.felixvision.tv.vpn.VpnState
+import kotlinx.coroutines.launch
 
 /**
  * Schermata Impostazioni: una griglia di dodici card, quattro per riga (Account,
@@ -115,6 +118,17 @@ fun SettingsScreen(
 
     // Riepilogo del PIN per la riga di stato della card "Contenuti protetti".
     val protectedSummary by viewModel.protectedSummary.collectAsState()
+
+    // Archivi WebDAV: elenco per la card, per la pagina e per la riga dentro
+    // Account. Si ricarica a ogni modifica (interruttore, salvataggio, rimozione).
+    val archiveRevision by viewModel.archiveRepository.revision.collectAsState()
+    val archives by produceState(
+        initialValue = emptyList<it.felixvision.tv.data.archive.Archive>(),
+        archiveRevision,
+    ) {
+        value = runCatching { viewModel.archiveRepository.archives() }.getOrDefault(emptyList())
+    }
+    val archiveScope = rememberCoroutineScope()
 
     // VPN: lo stato arriva dal controller dell'app. La pagina di configurazione
     // con il QR si apre dalla pagina VPN; al rientro il focus torna su
@@ -222,6 +236,7 @@ fun SettingsScreen(
             updateStatus = state.updateStatus,
             // Una riga sola per problema: il numero è quello delle righe del Log.
             logCount = state.logEntries.size,
+            archiveCount = archives.size,
         ),
         scale = scale,
         modifier = modifier,
@@ -377,6 +392,39 @@ fun SettingsScreen(
         },
         backupFlowOpen = backupFlow != null,
         onCloseBackupFlow = { backupFlow = null },
+        archivePage = { pageModifier, _ ->
+            SettingsArchivePage(
+                archives = archives,
+                dav = viewModel.davReader,
+                scale = scale,
+                modifier = pageModifier,
+                scope = archiveScope,
+                onSave = { archive ->
+                    archiveScope.launch {
+                        if (archives.any { it.id == archive.id }) {
+                            viewModel.archiveRepository.update(archive)
+                        } else {
+                            viewModel.archiveRepository.add(archive)
+                        }
+                        // Le sorgenti rileggono gli archivi: la riga in Account e
+                        // la voce di menu si aggiornano senza riaprire nulla.
+                        viewModel.notifySourcesChanged()
+                    }
+                },
+                onRemove = { archive ->
+                    archiveScope.launch {
+                        viewModel.archiveRepository.remove(archive.id)
+                        viewModel.notifySourcesChanged()
+                    }
+                },
+                onToggle = { archive, enabled ->
+                    archiveScope.launch {
+                        viewModel.archiveRepository.setEnabled(archive.id, enabled)
+                        viewModel.notifySourcesChanged()
+                    }
+                },
+            )
+        },
         backupPage = { pageModifier, entryFocus ->
             BackupPage(
                 scale = scale,
@@ -512,6 +560,8 @@ internal fun SettingsNavigation(
     /** Pagina "Log": riceve anche il ritorno alla griglia (a Log vuoto). */
     logPage: @Composable (Modifier, () -> Unit) -> Unit = { _, _ -> },
     remotePage: @Composable (Modifier, FocusRequester?) -> Unit = { _, _ -> },
+    /** Pagina "Archivio": elenco, modulo, "Prova connessione" e rimozione. */
+    archivePage: @Composable (Modifier, FocusRequester?) -> Unit = { _, _ -> },
 ) {
     // La card aperta decide cosa occupa l'area dei contenuti; [lastOpenedCard]
     // resta anche dopo la chiusura, così il focus torna sulla card di ingresso.
@@ -635,8 +685,12 @@ internal fun SettingsNavigation(
                     modifier,
                     pageEntryFocusRequesters.getValue(SettingsCard.Remote),
                 )
-                // Segnaposto: non si aprono mai (non prendono il focus).
-                SettingsCard.ComingSoon, SettingsCard.ComingSoon2 -> Unit
+                SettingsCard.Archive -> archivePage(
+                    modifier,
+                    pageEntryFocusRequesters.getValue(SettingsCard.Archive),
+                )
+                // Segnaposto: non si apre mai (non prende il focus).
+                SettingsCard.ComingSoon -> Unit
                 null -> Unit
             }
         }

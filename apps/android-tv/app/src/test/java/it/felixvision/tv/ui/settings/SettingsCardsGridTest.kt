@@ -32,13 +32,16 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 /**
- * Griglia delle Impostazioni: dodici card, quattro per riga, nell'ordine
+ * Griglia delle Impostazioni: undici card, quattro per riga, nell'ordine
  * Account, Aspetto, Contenuti protetti, VPN, Catalogo, Player, App, Backup, Log,
- * Connessione remota, In arrivo, In arrivo, ognuna con la sua riga di stato
+ * Connessione remota, Archivio, In arrivo, ognuna con la sua riga di stato
  * calcolata da dati finti (nessun dato reale di server o account).
  *
- * I due segnaposto "In arrivo" non sono card: non hanno l'azione di clic e non
- * prendono il focus (vedi il test dedicato).
+ * L'Archivio ha preso il posto del primo dei due segnaposto: la sua riga di stato
+ * conta gli archivi WebDAV configurati (nessuno, uno, "3 archivi").
+ *
+ * Il segnaposto "In arrivo" non è una card: non ha l'azione di clic e non
+ * prende il focus (vedi il test dedicato).
  *
  * La griglia si compone senza ViewModel ([SettingsGrid]): le card sono [Card]
  * di tv-material, quindi OK si prova con l'azione semantica
@@ -98,7 +101,7 @@ class SettingsCardsGridTest {
     }
 
     @Test
-    fun `la griglia ha il titolo e le dodici card nell'ordine indicato`() {
+    fun `la griglia ha il titolo e le undici card nell'ordine indicato`() {
         showGrid()
 
         rule.onNodeWithTag(SETTINGS_TITLE_TAG).assertTextEquals(SETTINGS_TITLE)
@@ -115,8 +118,8 @@ class SettingsCardsGridTest {
             SETTINGS_CARD_BACKUP_TAG,
             SETTINGS_CARD_LOG_TAG,
             SETTINGS_CARD_REMOTE_TAG,
+            SETTINGS_CARD_ARCHIVE_TAG,
             SETTINGS_CARD_COMING_SOON_TAG,
-            SETTINGS_CARD_COMING_SOON_2_TAG,
         )
         assertEquals(
             SettingsCard.entries.map { it.testTag },
@@ -154,17 +157,18 @@ class SettingsCardsGridTest {
             assertTrue("la card non è alta come Account", abs(bounds.height - account.height) <= 0.5f)
         }
 
-        // Terza riga: Log, Connessione remota e i due "In arrivo", larghe come le
-        // altre card, senza spazi vuoti in fondo alla griglia.
+        // Terza riga: Log, Connessione remota e Archivio (che ha preso il posto
+        // del primo segnaposto), larghe come le altre card, con il solo "In
+        // arrivo" a completare la riga.
         val log = rule.onNodeWithTag(SETTINGS_CARD_LOG_TAG).fetchSemanticsNode().boundsInRoot
         val remote = rule.onNodeWithTag(SETTINGS_CARD_REMOTE_TAG).fetchSemanticsNode().boundsInRoot
+        val archive = rule.onNodeWithTag(SETTINGS_CARD_ARCHIVE_TAG).fetchSemanticsNode().boundsInRoot
         val comingSoon = rule.onNodeWithTag(SETTINGS_CARD_COMING_SOON_TAG).fetchSemanticsNode().boundsInRoot
-        val comingSoon2 = rule.onNodeWithTag(SETTINGS_CARD_COMING_SOON_2_TAG).fetchSemanticsNode().boundsInRoot
         assertTrue("Log non sta sotto la seconda riga", log.top >= catalog.bottom - 1f)
         assertTrue("Connessione remota non sta a destra di Log", remote.left > log.left)
-        assertTrue("In arrivo non sta a destra di Connessione remota", comingSoon.left > remote.left)
-        assertTrue("il secondo In arrivo non sta a destra del primo", comingSoon2.left > comingSoon.left)
-        listOf(log, remote, comingSoon, comingSoon2).forEach { bounds ->
+        assertTrue("Archivio non sta a destra di Connessione remota", archive.left > remote.left)
+        assertTrue("In arrivo non sta a destra di Archivio", comingSoon.left > archive.left)
+        listOf(log, remote, archive, comingSoon).forEach { bounds ->
             assertTrue("la card non è larga come Account", abs(bounds.width - account.width) <= 0.5f)
             assertTrue("la card non è alta come Account", abs(bounds.height - account.height) <= 0.5f)
             assertTrue(
@@ -175,25 +179,24 @@ class SettingsCardsGridTest {
     }
 
     /**
-     * I segnaposto mostrano "In arrivo" e "Prossimamente", non si aprono e non
-     * prendono il focus: il telecomando li salta, come se non ci fossero.
+     * Il segnaposto mostra "In arrivo" e "Prossimamente", non si apre e non
+     * prende il focus: il telecomando lo salta, come se non ci fosse.
      */
     @Test
-    fun `i segnaposto In arrivo non si aprono e non prendono il focus`() {
+    fun `il segnaposto In arrivo non si apre e non prende il focus`() {
         var opened: SettingsCard? = null
         showGrid(onOpenCard = { opened = it })
 
-        listOf(SettingsCard.ComingSoon, SettingsCard.ComingSoon2).forEach { card ->
-            rule.onNodeWithTag(card.titleTag, useUnmergedTree = true)
-                .assertTextEquals(SETTINGS_COMING_SOON_TITLE)
-            rule.onNodeWithTag(card.statusTag, useUnmergedTree = true)
-                .assertTextEquals(SETTINGS_COMING_SOON_STATUS)
-            // Nessuna azione: il nodo non è cliccabile.
-            rule.onNodeWithTag(card.testTag).assert(!hasClickAction())
-        }
+        val card = SettingsCard.ComingSoon
+        rule.onNodeWithTag(card.titleTag, useUnmergedTree = true)
+            .assertTextEquals(SETTINGS_COMING_SOON_TITLE)
+        rule.onNodeWithTag(card.statusTag, useUnmergedTree = true)
+            .assertTextEquals(SETTINGS_COMING_SOON_STATUS)
+        // Nessuna azione: il nodo non è cliccabile.
+        rule.onNodeWithTag(card.testTag).assert(!hasClickAction())
 
-        // Il telecomando va dalla card prima dei segnaposto a quella dopo di loro:
-        // il salto non li tocca. Da Connessione remota a destra non si va oltre.
+        // Il telecomando arriva all'Archivio, che ha preso il posto del primo
+        // segnaposto, ma non al segnaposto che resta.
         rule.onNodeWithTag(SETTINGS_CARD_REMOTE_TAG).requestFocus()
         rule.waitForIdle()
         rule.onNodeWithTag(SETTINGS_CARD_REMOTE_TAG).assertIsFocused()
@@ -235,10 +238,11 @@ class SettingsCardsGridTest {
         rule.onNodeWithTag(SettingsCard.Remote.titleTag, useUnmergedTree = true).assertTextEquals("Connessione remota")
         rule.onNodeWithTag(SettingsCard.Remote.statusTag, useUnmergedTree = true).assertTextEquals("QR e codice")
 
+        rule.onNodeWithTag(SettingsCard.Archive.titleTag, useUnmergedTree = true).assertTextEquals("Archivio")
+        rule.onNodeWithTag(SettingsCard.Archive.statusTag, useUnmergedTree = true).assertTextEquals("Nessun archivio")
+
         rule.onNodeWithTag(SettingsCard.ComingSoon.titleTag, useUnmergedTree = true).assertTextEquals("In arrivo")
         rule.onNodeWithTag(SettingsCard.ComingSoon.statusTag, useUnmergedTree = true).assertTextEquals("Prossimamente")
-        rule.onNodeWithTag(SettingsCard.ComingSoon2.titleTag, useUnmergedTree = true).assertTextEquals("In arrivo")
-        rule.onNodeWithTag(SettingsCard.ComingSoon2.statusTag, useUnmergedTree = true).assertTextEquals("Prossimamente")
     }
 
     /**
@@ -399,10 +403,10 @@ class SettingsCardsGridTest {
             SETTINGS_COMING_SOON_STATUS,
             settingsCardStatuses(cardsState()).getValue(SettingsCard.ComingSoon).text,
         )
-        assertEquals(
-            SETTINGS_COMING_SOON_TITLE,
-            SettingsCard.ComingSoon2.title,
-        )
+        assertEquals(SETTINGS_ARCHIVE_TITLE, SettingsCard.Archive.title)
+        assertEquals("Nessun archivio", archiveCardStatusLine(0))
+        assertEquals("1 archivio", archiveCardStatusLine(1))
+        assertEquals("3 archivi", archiveCardStatusLine(3))
         assertEquals("Versione 1.0.2", appCardStatus("1.0.2", AppUpdateStatus.UpToDate).text)
         assertEquals(
             "Disponibile la versione 1.0.3",
