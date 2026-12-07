@@ -25,6 +25,15 @@ object FvpImageLoader {
     /**
      * Client dedicato alle immagini: massimo 4 download contemporanei totali,
      * nessun retry automatico.
+     *
+     * È anche l'unico punto in cui si applicano gli header delle copertine
+     * dichiarati dalle liste M3U: [CoverHeadersInterceptor] aggiunge
+     * `Referer`/`User-Agent` ai soli indirizzi per cui la lista li dichiara e
+     * [CoverRedirectInterceptor] li toglie se un redirect porta su un altro
+     * host. Un indirizzo senza direttive resta una richiesta identica a prima.
+     *
+     * Questo client lo usano entrambe le app (TV e tablet): gli header valgono
+     * per tutte le immagini che passano da [FvpImageLoader].
      */
     fun createImageHttpClient(): OkHttpClient {
         val dispatcher = Dispatcher().apply {
@@ -37,16 +46,32 @@ object FvpImageLoader {
             .readTimeout(HttpConfig.DEFAULT_READ_TIMEOUT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .followRedirects(true)
+            // Aggiunge Referer/User-Agent ai soli indirizzi dichiarati dalla lista.
+            .addInterceptor(CoverHeadersInterceptor())
+            // Toglie quegli header se un redirect esce dall'host che li ha dichiarati.
+            .addNetworkInterceptor(CoverRedirectInterceptor())
             .build()
     }
 
-    fun create(context: Context, debug: Boolean = false): ImageLoader {
-        val imageClient = createImageHttpClient()
+    /**
+     * L'`ImageLoader` dell'app.
+     *
+     * @param httpClient il client da usare: chi lo possiede già (l'`AppContainer`
+     *   TV) passa il suo, così il client delle immagini è **uno solo** — quello
+     *   che la VPN svuota e che "Svuota cache immagini" misura — e non due
+     *   istanze parallele. Chi non lo passa ne ottiene uno nuovo con
+     *   [createImageHttpClient].
+     */
+    fun create(
+        context: Context,
+        debug: Boolean = false,
+        httpClient: OkHttpClient = createImageHttpClient(),
+    ): ImageLoader {
         return ImageLoader.Builder(context)
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(
-                        callFactory = { imageClient },
+                        callFactory = { httpClient },
                     ),
                 )
             }

@@ -352,6 +352,142 @@ class M3uParserTest {
     }
 
     @Test
+    fun `legge gli header della sola copertina`() {
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-logo="https://cdn.esempio/cover.jpg",Video uno
+            #EXTVLCOPT:http-logo-referrer=https://www.sito.esempio/
+            #EXTVLCOPT:http-logo-user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0
+            https://sito.esempio/uno.mp4
+            """.trimIndent(),
+        )
+
+        val entry = parsed.single()
+        assertEquals("https://www.sito.esempio/", entry.logoReferer)
+        assertEquals(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0",
+            entry.logoUserAgent,
+        )
+        assertEquals(
+            mapOf(
+                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0",
+                "Referer" to "https://www.sito.esempio/",
+            ),
+            entry.logoHeaders,
+        )
+        // Nessun header di riproduzione: le due famiglie di direttive non si
+        // mescolano, nemmeno quando una sola è dichiarata.
+        assertNull(entry.userAgent)
+        assertNull(entry.referer)
+        assertEquals(emptyMap<String, String>(), entry.requestHeaders)
+    }
+
+    @Test
+    fun `gli header del video non diventano header della copertina`() {
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-logo="https://cdn.esempio/cover.jpg",Video uno
+            #EXTVLCOPT:http-referrer=https://sito.esempio/video/809445/
+            #EXTVLCOPT:http-user-agent=PlayerTV/1.0
+            https://sito.esempio/uno.mp4
+            """.trimIndent(),
+        )
+
+        // Il video ha i suoi header…
+        assertEquals("https://sito.esempio/video/809445/", parsed.single().referer)
+        assertEquals("PlayerTV/1.0", parsed.single().userAgent)
+        // …e la copertina resta senza: nessuna propagazione automatica.
+        assertEquals(emptyMap<String, String>(), parsed.single().logoHeaders)
+    }
+
+    @Test
+    fun `accetta referer e referrer anche per la copertina`() {
+        val conReferer = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1,Con referer
+            #EXTVLCOPT:http-logo-referer=https://sito.esempio/pagina?q=1&r=2
+            #EXTVLCOPT:http-logo-referrer=https://sito.esempio/con-referrer/
+            https://sito.esempio/uno.mp4
+            """.trimIndent(),
+        ).single()
+
+        assertEquals(
+            mapOf("Referer" to "https://sito.esempio/con-referrer/"),
+            conReferer.logoHeaders,
+        )
+
+        val conRefererSingolo = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1,Con referer
+            #EXTVLCOPT:http-logo-referer=https://sito.esempio/pagina?q=1&r=2
+            https://sito.esempio/uno.mp4
+            """.trimIndent(),
+        ).single()
+
+        // Il valore si prende intero, `=` compresi.
+        assertEquals(
+            mapOf("Referer" to "https://sito.esempio/pagina?q=1&r=2"),
+            conRefererSingolo.logoHeaders,
+        )
+    }
+
+    @Test
+    fun `una direttiva copertina vuota non diventa un header`() {
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1,Uno
+            #EXTVLCOPT:http-logo-user-agent=
+            #EXTVLCOPT:http-logo-referrer
+            https://sito.esempio/uno.mp4
+            """.trimIndent(),
+        ).single()
+
+        assertEquals(emptyMap<String, String>(), parsed.logoHeaders)
+    }
+
+    @Test
+    fun `gli header della copertina non passano alla voce dopo un indirizzo scartato`() {
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1,Scartata
+            #EXTVLCOPT:http-logo-referrer=https://sito.esempio/a/
+            /relativo.mp4
+            #EXTINF:-1 tvg-logo="https://cdn.esempio/buona.jpg",Buona
+            https://sito.esempio/buona.mp4
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("Buona"), parsed.map { it.title })
+        assertEquals(emptyMap<String, String>(), parsed.single().logoHeaders)
+    }
+
+    @Test
+    fun `le direttive della copertina valgono per la voce successiva`() {
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTVLCOPT:http-logo-referrer=https://sito.esempio/prima/
+            #EXTINF:-1 tvg-logo="https://cdn.esempio/prima.jpg",Prima
+            https://sito.esempio/prima.mp4
+            #EXTINF:-1 tvg-logo="https://cdn.esempio/seconda.jpg",Seconda
+            https://sito.esempio/seconda.mp4
+            """.trimIndent(),
+        )
+
+        assertEquals(
+            mapOf("Referer" to "https://sito.esempio/prima/"),
+            parsed[0].logoHeaders,
+        )
+        assertEquals(emptyMap<String, String>(), parsed[1].logoHeaders)
+    }
+
+    @Test
     fun `le righe vuote non contano`() {
         val parsed = entries(
             "\n\n#EXTM3U\n\n#EXTINF:-1,Con spazi\n\nhttp://server.esempio/spazi.mp4\n\n",
