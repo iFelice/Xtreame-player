@@ -24,6 +24,8 @@ class M3uLibraryTest {
         logo: String? = null,
         userAgent: String? = null,
         referer: String? = null,
+        logoUserAgent: String? = null,
+        logoReferer: String? = null,
     ) = M3uEntry(
         title = title,
         url = url,
@@ -32,6 +34,8 @@ class M3uLibraryTest {
         logo = logo,
         userAgent = userAgent,
         referer = referer,
+        logoUserAgent = logoUserAgent,
+        logoReferer = logoReferer,
     )
 
     @Test
@@ -148,6 +152,58 @@ class M3uLibraryTest {
         )
         // `urlsById` resta la vista dei soli indirizzi.
         assertEquals("https://sito.esempio/uno.mp4", M3uLibrary.urlsById(entries, sourceId)[catalog.vodStreams[0].streamId])
+    }
+
+    @Test
+    fun `gli header della copertina sono separati da quelli del video`() {
+        val entries = listOf(
+            entry(
+                "Con logo protetto",
+                url = "https://sito.esempio/uno.mp4",
+                tvgId = "a",
+                logo = "https://cdn.esempio/uno.jpg",
+                referer = "https://sito.esempio/video/uno/",
+                logoReferer = "https://www.sito.esempio/",
+                logoUserAgent = "Mozilla/5.0 Chrome/120.0.0.0",
+            ),
+            entry(
+                "Con soli header video",
+                url = "https://sito.esempio/due.mp4",
+                tvgId = "b",
+                logo = "https://cdn.esempio/due.jpg",
+                referer = "https://sito.esempio/video/due/",
+            ),
+            entry("Senza logo", url = "https://sito.esempio/tre.mp4", tvgId = "c", logoReferer = "https://www.sito.esempio/"),
+        )
+
+        val logoHeaders = M3uLibrary.logoHeaders(entries)
+
+        // Solo la voce che dichiara `http-logo-*` compare, e solo con quegli
+        // header: il Referer del video non viene mai usato per la copertina.
+        assertEquals(
+            mapOf(
+                "https://cdn.esempio/uno.jpg" to mapOf(
+                    "User-Agent" to "Mozilla/5.0 Chrome/120.0.0.0",
+                    "Referer" to "https://www.sito.esempio/",
+                ),
+            ),
+            logoHeaders,
+        )
+        // Il video resta con i suoi.
+        assertEquals(
+            mapOf("Referer" to "https://sito.esempio/video/uno/"),
+            entries[0].requestHeaders,
+        )
+    }
+
+    @Test
+    fun `una lista senza direttive non ha header per le copertine`() {
+        val entries = listOf(
+            entry("Uno", tvgId = "a", logo = "http://server.esempio/uno.png"),
+            entry("Due", tvgId = "b", logo = "http://server.esempio/due.png", referer = "http://server.esempio/pagina/"),
+        )
+
+        assertTrue(M3uLibrary.logoHeaders(entries).isEmpty())
     }
 
     @Test

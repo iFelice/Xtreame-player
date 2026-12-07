@@ -162,7 +162,7 @@ app/src/main/java/it/felixvision/tv/
 ├── data/favorites/            DataStore dei preferiti per server+utente
 ├── data/playback/             URL Xtream, redazione credenziali, coda episodi, zapping, formato live, cane da guardia
 ├── data/progress/             archivio avanzamento e regole 30 s / 90% (DataStore)
-├── data/images/               ImageLoader Coil 3 con client dedicato (max 4, 200 MB)
+├── data/images/               ImageLoader Coil 3 con client dedicato (max 4, 200 MB) e header copertine
 ├── player/                    solo TV: zapping automatico (controller puro) e preferenze del player (zapping, formato live)
 ├── vpn/                       VPN WireGuard: canale cifrato col telefono, relay, parser, archivio, controller
 └── ui/                        tema, controlli TV, QR, cataloghi, player e impostazioni
@@ -328,7 +328,67 @@ http://server.esempio/puntata-02.mp4
 - gli indirizzi relativi vengono scartati e una playlist **HLS** (`#EXT-X-STREAM-INF`,
   `#EXT-X-TARGETDURATION`) viene rifiutata con un errore: le voci devono puntare
   a un video (`.mp4`, `.mkv`, oppure a un `.m3u8` servito come stream);
+- le copertine possono avere **header propri** (vedi [Header delle
+  copertine](#header-delle-copertine));
 - il file può pesare al massimo 5 MB.
+
+#### Header delle copertine
+
+Alcuni server servono le copertine solo a una richiesta che sembra arrivare dal
+loro sito: senza `Referer` (e a volte senza l'`User-Agent` di un browser)
+rispondono **403**, quindi nella griglia resta il segnaposto con le iniziali.
+Succede per server diversi da lista a lista, quindi la lista lo dichiara voce
+per voce — non c'è niente da configurare nell'app, e una lista nuova non richiede
+una nuova versione dell'app:
+
+```
+#EXTM3U
+#EXTINF:-1 tvg-id="p1v1" tvg-logo="https://cdn.esempio/cover1.jpg" group-title="Scaletta",Puntata 1
+#EXTVLCOPT:http-referrer=https://sito.esempio/video/809445/
+#EXTVLCOPT:http-logo-referrer=https://www.sito.esempio/
+#EXTVLCOPT:http-logo-user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36
+https://sito.esempio/get_file/809445/809445_360p.mp4
+```
+
+`http-logo-referrer` e `http-logo-user-agent` sono un'estensione di questa app:
+non sono direttive VLC (VLC non scarica le copertine), quindi gli altri player
+le ignorano come tutte le `#EXTVLCOPT` che non conoscono — la stessa lista resta
+valida per loro.
+
+Regole precise:
+
+- `#EXTVLCOPT:http-logo-referrer=<valore>` (accettato anche `http-logo-referer`)
+  è il **`Referer` della copertina**;
+- `#EXTVLCOPT:http-logo-user-agent=<valore>` è l'**`User-Agent` della copertina**;
+- valgono **per la copertina della voce che segue**, come tutte le `#EXTVLCOPT`
+  (prima o dopo l'`#EXTINF`, prima dell'indirizzo del video), e **solo per
+  quella**: la voce dopo riparte da zero;
+- **non c'entrano con il video**: `http-referrer` e `http-user-agent` restano gli
+  header della riproduzione e non vengono mai usati per la copertina. Una voce
+  che dichiara solo quelli scarica la copertina **come sempre**, senza nessun
+  header in più;
+- una voce senza `http-logo-*` non cambia niente: le liste che funzionano oggi
+  continuano a fare richieste identiche;
+- il valore è tutto quello che segue il **primo** `=` (un Referer con `?q=1&r=2`
+  si prende intero); una direttiva senza `=` o con valore vuoto viene ignorata;
+- si può dichiarare **uno solo** dei due header: se basta il `Referer`, scrivi
+  solo quello (e viceversa). Non c'è un User-Agent "di riserva" aggiunto
+  dall'app: senza `http-logo-user-agent` parte quello predefinito di OkHttp
+  (`okhttp/<versione>`), che non è un browser;
+- gli header viaggiano **solo** verso l'host dell'indirizzo del `tvg-logo`: se
+  quel server risponde con un redirect verso un **altro** host, la richiesta
+  successiva parte **senza** quegli header. Sullo stesso host (anche con
+  percorso diverso) restano, come per una qualunque immagine;
+- i nomi sono quelli HTTP: `Referer` (un solo `r`, la grafia dello standard) e
+  `User-Agent`. Maiuscole e minuscole non contano;
+- gli header valgono per **tutti** i punti in cui compare quella copertina —
+  griglia Film, scheda del film, Preferiti, Continua a guardare, Cerca, Novità,
+  loghi dei canali, guida TV, "I miei canali" — perché sono legati
+  all'**indirizzo** dell'immagine, non alla schermata, e sopravvivono al
+  salvataggio su disco di preferiti e avanzamento.
+
+Gli header del **video** restano un'altra cosa: vedi
+[Riproduzione e contenuti protetti](#riproduzione-e-contenuti-protetti).
 
 #### Indice delle liste
 
@@ -519,7 +579,7 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
 
 - **Caricamento sequenziale**: `get_live_categories → get_live_streams → get_vod_categories → get_vod_streams → get_series_categories → get_series`. Ogni richiesta parte solo dopo la precedente; parsing JSON su dispatcher di background con modelli tolleranti; nessun retry automatico, errore con "Riprova".
 - **Cache su disco** legata a `server+utente` con timestamp: all'avvio si mostra subito la cache; nessun auto-refresh più di una volta ogni 24h; manuale da Impostazioni; durante l'aggiornamento resta disponibile la versione precedente.
-- **Immagini con Coil 3** su client dedicato: max 4 download simultanei, nessun retry, cache 200 MB, solo visibili + immediate vicine; placeholder con iniziali se fallisce.
+- **Immagini con Coil 3** su client dedicato: max 4 download simultanei, nessun retry, cache 200 MB, solo visibili + immediate vicine; placeholder con iniziali se fallisce. È lo **stesso** `ImageLoader` in tutta l'app: `FvpApplication` lo espone come singleton di Coil (`SingletonImageLoader.Factory`), quindi le `AsyncImage` che ricevono solo la stringa dell'indirizzo usano il client e la cache dell'app — quelli che "Svuota cache immagini" misura — e non un loader predefinito a parte. Su questo client ci sono gli interceptor degli [header delle copertine](#header-delle-copertine).
 - **Navigazione a cassetto**: a riposo colonna di icone, si espande al focus; voci nell'ordine Novità, Preferiti, Live, Film, Serie, Guida TV, Cerca, Impostazioni; colori attivi Live #FF9F0A, Film #10B981, Serie #2DD4BF, Novità #A3E635, Guida TV #38BDF8, Preferiti #FBBF24, Cerca #A78BFA, Impostazioni bianco; inattive #AEAEB2; focus con bordo #34D399 e leggero ingrandimento; sfondi #1C1C1E/#2C2C2E/#3A3A3C. Guida TV usa l'icona vettoriale `ic_nav_tv_guide`; la larghezza aperta è misurata sulla voce più lunga, "Impostazioni". Indietro: sezione → voce attiva del menu → Novità → finestra di uscita.
 - **Sezioni**: Novità con la riga orizzontale "Continua a guardare" (nascosta quando non ci sono voci) sopra gli ultimi film e le ultime serie; ultimi film per `added`, ultime serie per `last_modified`, 40 ciascuna; la voce Guida TV apre il segnaposto "disponibile nel prossimo aggiornamento". Live con categorie a sinistra e debounce 300 ms; Film/Serie con griglia 5 colonne e dettaglio on-demand (`get_vod_info`/`get_series_info`); nella colonna delle categorie la voce locale è "NOVITÀ" (il menu laterale resta "Novità") e OK su una categoria la conferma subito, senza attendere il debounce, portando il focus al primo canale o alla prima copertina (con la categoria vuota il focus resta sulla voce e la colonna resta aperta); Preferiti con pressione lunga OK e DataStore per account; liste con `LazyColumn`/`LazyVerticalGrid` e chiavi stabili fino a 20k elementi.
 - **Freccia sinistra nella griglia (Film e Serie)**: dalla **prima** colonna apre la colonna delle categorie e vi porta il focus; da qualsiasi altra colonna sposta solo di una colonna. Conta la **pressione** del tasto, non il rilascio: i rami `onPreviewKeyEvent` del bordo sinistro controllano `KeyEventType.KeyDown`, altrimenti il rilascio dello stesso tocco arriverebbe alla card su cui il focus è appena arrivato (prima colonna, quindi bordo) e salterebbe alla colonna con un tocco solo. Lo stesso controllo c'è ora anche nella lista canali di Live, dove il sintomo non si vedeva (una sola colonna).
@@ -545,7 +605,9 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
   (`PlayerNetworkConfig.httpDataSourceFactory(headers)`): l'User-Agent sulla factory,
   il Referer fra le proprietà predefinite, che Media3 riapplica a ogni richiesta —
   redirect compresi. Senza, i server che filtrano per player rispondono 403 e la voce
-  non parte anche con l'indirizzo giusto.
+  non parte anche con l'indirizzo giusto. Valgono **solo per il video**: le copertine
+  hanno header propri (`http-logo-referrer`, `http-logo-user-agent`, vedi
+  [Header delle copertine](#header-delle-copertine)) e non ereditano mai questi.
 - **Contenuto che si rivela HLS**: capita che un `.mp4` (o un indirizzo senza estensione)
   rimandi con un redirect a una playlist HLS con un percorso che non finisce in `.m3u8`.
   Media3 sceglie la sorgente dall'indirizzo e sbaglia (`UnrecognizedInputFormat`), quindi
@@ -877,6 +939,9 @@ simulato e implementazioni finte per cifrario e preferenze:
 | `FavoritesStoreTest` | aggiunta/rimozione, separazione per account, cancellazione con Esci |
 | `PairingExpiryTest` | niente sessione durante verifica credenziali salvate, stop dopo 3 scadenze, ripartenza con nuovo codice, riconfigurazione da Impostazioni |
 | `ImageClientLimitTest` | limite 4 immagini contemporanee, nessun retry, placeholder iniziali |
+| `ImageHeadersTest` | registro degli header delle copertine senza Android: nessun header senza direttiva, un indirizzo con header non ne dà agli altri, forma canonica dell'indirizzo (`https://host` = `https://host/`), sostituzione in blocco per lista, liste diverse che convivono, rimozione |
+| `CoverHeadersRequestTest` | richieste vere su `MockWebServer`: la copertina dichiarata riceve Referer e User-Agent, una senza direttive resta identica (niente Referer, User-Agent di OkHttp), le direttive del video non arrivano alla copertina, il percorso completo testo M3U → parser → registro → richiesta, redirect sullo stesso host che conserva gli header, redirect verso un altro host che li toglie, header già presente non sovrascritto |
+| `M3uCoverHeadersTest` | propagazione dalla lista scaricata al registro: la lista che dichiara `http-logo-*` riempie il registro, una senza direttive non registra niente, l'aggiornamento che toglie le direttive toglie anche gli header |
 | `StreamUrlsTest` | live con **il formato dichiarato dal pannello** (`.ts` se ammesso, `m3u8` solo se `ts` manca), preferenze TS/HLS che forzano solo se ammesse, formato alternativo per il ripiego, film/episodio con e senza estensione, codifica credenziali, `redactStreamUrl` |
 | `WatchRulesTest`, `ProgressStoreInMemoryTest`, `ProgressStoreTest` | soglia 30 s, visto al 90%, ripresa, durata mantenuta, separazione per account, archivio vuoto |
 | `EpisodeQueueTest` | ordine stagioni/episodi, episodio successivo nella stessa stagione e nella seguente, ultimo episodio |

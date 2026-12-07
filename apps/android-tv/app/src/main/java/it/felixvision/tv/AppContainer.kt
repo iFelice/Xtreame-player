@@ -104,7 +104,7 @@ class AppContainer(
     /** Client dedicato alle immagini: max 4 download simultanee, nessuna retry, cache 200MB via Coil. */
     val imageHttpClient: OkHttpClient by lazy { FvpImageLoader.createImageHttpClient() }
 
-    val imageLoader by lazy { FvpImageLoader.create(context) }
+    val imageLoader by lazy { FvpImageLoader.create(context, httpClient = imageHttpClient) }
 
     /**
      * Cartella della cache su disco delle immagini (`cacheDir/fvp_images`): la
