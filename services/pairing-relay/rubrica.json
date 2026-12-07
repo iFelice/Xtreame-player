@@ -2,9 +2,8 @@
   {
     "nome": "Server principale",
     "codici": ["001"],
-    "server": "http://reload.loginflash.com"
-  }
-  {
+    "server": "http://reload.loginflash.com",
+    
     "nome": "Server 2",
     "codici": ["002"],
     "server": "http://appc-214cb86c.hopto.cyou"
