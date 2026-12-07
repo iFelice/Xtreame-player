@@ -9,6 +9,13 @@ import it.felixvision.tv.core.Clock
 import it.felixvision.tv.core.FvpJson
 import it.felixvision.tv.core.HttpClientFactory
 import it.felixvision.tv.core.SystemClock
+import it.felixvision.tv.data.archive.ArchiveRepository
+import it.felixvision.tv.data.archive.ArchiveStore
+import it.felixvision.tv.data.archive.DavReader
+import it.felixvision.tv.data.archive.EncryptedArchiveStore
+import it.felixvision.tv.data.archive.SharedPreferencesArchiveSettings
+import it.felixvision.tv.data.archive.WebDavClient
+import it.felixvision.tv.data.archive.WebDavReader
 import it.felixvision.tv.data.backup.BackupRelayClient
 import it.felixvision.tv.data.backup.BackupRepository
 import it.felixvision.tv.data.catalog.CatalogCache
@@ -300,12 +307,50 @@ class AppContainer(
      * lista M3U prevista da `FVP_M3U_URL` (S2, S3): più indirizzi separati da
      * virgola. Senza indirizzi le sorgenti M3U non esistono.
      */
+    /**
+     * Archivio degli archivi WebDAV, **cifrato con lo stesso meccanismo** delle
+     * credenziali Xtream: utente e password dentro AES-GCM con la chiave del
+     * Keystore, Base64 in DataStore. Nessun campo in chiaro su disco.
+     */
+    val archiveStore: ArchiveStore by lazy {
+        EncryptedArchiveStore(
+            preferences = DataStoreSecurePreferences(credentialPreferences),
+            cipher = KeystoreCredentialCipher(),
+            json = json,
+        )
+    }
+
+    /** Preferenze non sensibili dell'archivio: ultimo usato e intervallo foto. */
+    val archiveSettings by lazy {
+        SharedPreferencesArchiveSettings(context = context)
+    }
+
+    /** Facciata dell'archivio per la UI: elenco, interruttore, archivio in uso. */
+    val archiveRepository: ArchiveRepository by lazy {
+        ArchiveRepository(store = archiveStore, settings = archiveSettings)
+    }
+
+    /**
+     * Client WebDAV **in sola lettura** (PROPFIND e GET): un solo client per
+     * tutta l'app, costruito sullo [OkHttpClient] condiviso.
+     */
+    val webDavClient: WebDavClient by lazy { WebDavClient.withDefaults(httpClient) }
+
+    /** Il client visto come interfaccia a due sole letture. */
+    val davReader: DavReader by lazy { WebDavReader(webDavClient) }
+
     val sourceStore: SourceStore by lazy {
         EncryptedSourceStore(
             preferences = DataStoreSecurePreferences(credentialPreferences),
             cipher = KeystoreCredentialCipher(),
             json = json,
             m3uUrls = { m3uUrlRegistry.playlists() },
+            // Le sorgenti mostrano l'archivio fra le altre, con l'interruttore
+            // "Mostra": qui passano solo id, etichetta e interruttore, mai le
+            // credenziali Basic (che restano nel blob dell'archivio).
+            // Lettura senza sospensione, solo per comporre l'elenco delle
+            // sorgenti: le credenziali Basic restano nel blob dell'archivio.
+            archives = { runCatching { archiveStore.loadBlocking() }.getOrDefault(emptyList()) },
         )
     }
 

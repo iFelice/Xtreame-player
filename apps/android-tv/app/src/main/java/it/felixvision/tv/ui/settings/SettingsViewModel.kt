@@ -205,6 +205,14 @@ class SettingsViewModel(
     val backupRepository: BackupRepository get() = container.backupRepository
 
     /**
+     * Archivio WebDAV: elenco degli archivi (cifrato) e client di sola lettura
+     * per "Prova connessione". Getter: costruire il ViewModel non li crea.
+     */
+    val archiveRepository: it.felixvision.tv.data.archive.ArchiveRepository
+        get() = container.archiveRepository
+    val davReader: it.felixvision.tv.data.archive.DavReader get() = container.davReader
+
+    /**
      * Preferenze del player (durata dello zapping): la pagina "Player" le legge
      * e le scrive. Getter: costruire il ViewModel non le crea.
      */
@@ -367,6 +375,14 @@ class SettingsViewModel(
     /** Applica e salva la dimensione dell'interfaccia scelta nel riquadro Aspetto. */
     fun onInterfaceSizeSelected(size: InterfaceSize) {
         container.interfaceSizeStore.set(size)
+    }
+
+    /**
+     * Dopo una modifica agli archivi: le sorgenti rileggono l'elenco (la riga
+     * dell'archivio in Account e la voce di menu) senza ricreare i ViewModel.
+     */
+    fun notifySourcesChanged() {
+        container.sourceRepository.notifyChanged()
     }
 
     fun onSettingsVisible() {
@@ -686,6 +702,13 @@ class SettingsViewModel(
      */
     fun setSourceEnabled(sourceId: String, enabled: Boolean) {
         viewModelScope.launch {
+            // L'archivio vive nel suo blob cifrato: l'interruttore "Mostra" si
+            // scrive lì, e le sorgenti rileggono la riga alla prossima lettura.
+            if (_ui.value.sources.firstOrNull { it.id == sourceId }?.type == SourceType.ARCHIVE) {
+                container.archiveRepository.setEnabled(sourceId, enabled)
+                refreshSources()
+                return@launch
+            }
             container.sourceRepository.setEnabled(sourceId, enabled)
             if (enabled) {
                 val source = _ui.value.sources.firstOrNull { it.id == sourceId }

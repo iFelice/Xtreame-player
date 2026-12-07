@@ -453,10 +453,18 @@ fun PlayerScreen(
                                     engine.nextMovie()
                                     return@onPreviewKeyEvent true
                                 }
+                                if (engine.hasArchiveQueue) {
+                                    engine.nextArchive()
+                                    return@onPreviewKeyEvent true
+                                }
                             }
                             Key.MediaPrevious -> {
                                 if (engine.hasMovieQueue) {
                                     engine.previousMovie()
+                                    return@onPreviewKeyEvent true
+                                }
+                                if (engine.hasArchiveQueue) {
+                                    engine.previousArchive()
                                     return@onPreviewKeyEvent true
                                 }
                             }

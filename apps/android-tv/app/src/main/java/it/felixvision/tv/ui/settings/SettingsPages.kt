@@ -321,9 +321,13 @@ internal fun SettingsAccountPage(
         // ognuna e il riordino stanno nella pagina "Liste M3U", aperta con
         // "Apri". Nessun indirizzo di lista compare mai qui.
         if (state.sources.isNotEmpty()) {
-            val xtreamNames = Sources.displayNames(state.sources)
+            val sourceNames = Sources.displayNames(state.sources)
             val xtreamSources = state.sources.filter { it.type == SourceType.XTREAM }
             val lists = state.sources.filter { it.type == SourceType.M3U }
+            // Archivi WebDAV: una riga ciascuno, con il loro interruttore
+            // "Mostra". Non entrano nel catalogo: sono una sorgente a sé, che la
+            // voce "Archivio" del menu legge direttamente.
+            val archiveSources = state.sources.filter { it.type == SourceType.ARCHIVE }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -339,7 +343,9 @@ internal fun SettingsAccountPage(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Gli account Xtream sono al massimo tre, le liste M3U non hanno limite. Disattivare una sorgente la toglie dal catalogo, senza cancellare i suoi dati.",
+                    text = "Gli account Xtream sono al massimo tre, le liste M3U non hanno limite. " +
+                        "Disattivare una sorgente la toglie dal catalogo, senza cancellare i suoi dati. " +
+                        "Gli archivi WebDAV si configurano in Impostazioni → Archivio.",
                     color = FvpColors.TextSecondary,
                     fontSize = scale.settingsRowText,
                 )
@@ -354,7 +360,39 @@ internal fun SettingsAccountPage(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(scale.dp(2f))) {
                             Text(
-                                text = xtreamNames[source.id] ?: Sources.typeName(source.type),
+                                text = sourceNames[source.id] ?: Sources.typeName(source.type),
+                                color = FvpColors.TextPrimary,
+                                fontSize = scale.settingsRowText,
+                                modifier = Modifier.testTag("settings_source_title_${source.label}"),
+                            )
+                            Text(
+                                text = Sources.statusLabel(source),
+                                color = FvpColors.TextSecondary,
+                                fontSize = scale.settingsRowText,
+                            )
+                        }
+                        FvpCheckboxButton(
+                            text = SETTINGS_SOURCE_TOGGLE_LABEL,
+                            checked = source.enabled,
+                            onCheckedChange = { enabled -> onSourceToggle(source.id, enabled) },
+                            scale = scale,
+                            modifier = Modifier.testTag("settings_source_toggle_${source.label}"),
+                        )
+                    }
+                }
+                // Archivi WebDAV: una riga per archivio, con il "Mostra". La
+                // riga porta il nome dell'archivio, mai l'indirizzo.
+                archiveSources.forEach { source ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_source_row_${source.label}"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(scale.dp(2f))) {
+                            Text(
+                                text = sourceNames[source.id] ?: Sources.typeName(source.type),
                                 color = FvpColors.TextPrimary,
                                 fontSize = scale.settingsRowText,
                                 modifier = Modifier.testTag("settings_source_title_${source.label}"),

@@ -213,6 +213,45 @@ class EncryptedSourceStoreTest {
         assertEquals(1, repository.enabledSources().size)
     }
 
+    /**
+     * L'archivio WebDAV entra nell'elenco delle sorgenti come riga `A1`, con il
+     * suo interruttore: nessuna credenziale Basic passa di qui, perché utente e
+     * password restano nel blob cifrato dell'archivio.
+     */
+    @Test
+    fun `l'archivio compare come sorgente A1 senza credenziali nel blob`() = runTest {
+        val preferences = InMemoryPreferences()
+        seedLegacy(preferences)
+        val archive = it.felixvision.tv.data.archive.Archive(
+            id = "arc1",
+            name = "NAS di casa",
+            url = "https://dav.esempio.test/dav",
+            username = "demo",
+            password = "demo-password",
+        )
+        val store = EncryptedSourceStore(
+            preferences = preferences,
+            cipher = FakeCipher(),
+            archives = { listOf(archive) },
+        )
+
+        val sources = store.load()
+        val row = sources.first { it.type == SourceType.ARCHIVE }
+
+        assertEquals("A1", row.label)
+        assertEquals("arc1", row.id)
+        assertTrue(row.enabled)
+        assertEquals("NAS di casa", row.archive?.name)
+        // Il blob delle sorgenti non contiene le credenziali dell'archivio.
+        val stored = preferences.values.values.joinToString()
+        assertFalse(stored.contains("demo-password"))
+
+        // Le sorgenti abilitate del catalogo restano solo Xtream e M3U:
+        // l'archivio non alimenta Film, Serie, Live, Cerca, Preferiti o Novità.
+        val repository = SourceRepository(store)
+        assertEquals(listOf("S1"), repository.enabledSources().map { it.label })
+    }
+
     @Test
     fun `un blob illeggibile non fa cadere l'app`() = runTest {
         val preferences = InMemoryPreferences()

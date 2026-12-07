@@ -5,17 +5,26 @@ import java.security.MessageDigest
 import it.felixvision.tv.data.store.StoredCredentials
 
 /**
- * Tipo di sorgente del catalogo.
+ * Tipo di sorgente.
  *
- * In questa versione ne esistono due: l'account Xtream (uno solo, come oggi) e
- * la "Lista M3U" con indirizzo definito alla compilazione. Nessun altro tipo
- * (per esempio WebDAV) è previsto.
+ * - [XTREAM]: account Xtream (uno solo in uso, come prima);
+ * - [M3U]: lista M3U con l'indirizzo definito alla compilazione;
+ * - [ARCHIVE]: **archivio WebDAV** (sola lettura) configurato dalle
+ *   Impostazioni della TV.
+ *
+ * L'archivio è una sorgente a sé: ha la sua etichetta, il suo interruttore
+ * "Mostra" e i suoi dati cifrati, ma **non** entra nel catalogo aggregato
+ * (Film, Serie, Live, Cerca, Preferiti, Riprendi, Novità). La sezione
+ * "Archivio" del menu lo legge direttamente, e l'app per tablet — che compila
+ * `data/` e `core/` — ignora questo tipo senza modifiche.
  */
 enum class SourceType(val storageKey: String) {
 
     XTREAM("xtream"),
 
-    M3U("m3u");
+    M3U("m3u"),
+
+    ARCHIVE("archive");
 
     companion object {
         /** Tipo salvato in [storageKey]; un valore sconosciuto vale `null`. */
@@ -50,6 +59,11 @@ data class Source(
     val xtream: StoredCredentials? = null,
     val m3uUrl: String? = null,
     val m3uName: String? = null,
+    /**
+     * Archivio WebDAV (solo per [SourceType.ARCHIVE]). Utente e password
+     * restano nel blob cifrato dell'archivio: qui non si duplicano.
+     */
+    val archive: it.felixvision.tv.data.archive.Archive? = null,
 ) {
     /** Rappresentazione sicura: né credenziali né indirizzo della lista. */
     override fun toString(): String =
@@ -71,6 +85,12 @@ object Sources {
     /** Prefisso delle etichette delle liste M3U: "M1", "M2", … */
     const val M3U_LABEL_PREFIX = "M"
 
+    /** Etichette interne degli archivi (al massimo tre). */
+    val ARCHIVE_LABELS: List<String> = listOf("A1", "A2", "A3")
+
+    /** Prefisso delle etichette degli archivi. */
+    const val ARCHIVE_LABEL_PREFIX = "A"
+
     /** Separatore tra etichetta e nome nella categoria ("M1 · Film"). */
     const val LABEL_SEPARATOR = " · "
 
@@ -78,6 +98,7 @@ object Sources {
     fun typeName(type: SourceType): String = when (type) {
         SourceType.XTREAM -> "Account Xtream"
         SourceType.M3U -> "Lista M3U"
+        SourceType.ARCHIVE -> "Archivio"
     }
 
     /**
@@ -98,6 +119,16 @@ object Sources {
         for (source in sources) {
             names[source.id] = when (source.type) {
                 SourceType.XTREAM -> typeName(SourceType.XTREAM)
+                SourceType.ARCHIVE -> it.felixvision.tv.data.archive.Archives.displayName(
+                    source.archive ?: it.felixvision.tv.data.archive.Archive(
+                        id = source.id,
+                        name = source.label,
+                        url = "",
+                        username = "",
+                        password = "",
+                        enabled = source.enabled,
+                    ),
+                )
                 SourceType.M3U -> {
                     val base = bases[source.id] ?: typeName(SourceType.M3U)
                     if ((repeats[base] ?: 0) > 1) {
@@ -126,14 +157,14 @@ object Sources {
         if (source.enabled) "Abilitata" else "Disabilitata"
 
     /**
-     * Numero dell'etichetta: `S2` → 2, `M10` → 10. `null` per un'etichetta che
-     * non segue lo schema.
+     * Numero dell'etichetta: `S2` → 2, `M10` → 10, `A1` → 1. `null` per
+     * un'etichetta che non segue lo schema.
      */
     fun labelNumber(label: String): Int? {
         val trimmed = label.trim()
         if (trimmed.length < 2) return null
         val prefix = trimmed.first().uppercaseChar()
-        if (prefix != 'S' && prefix != 'M') return null
+        if (prefix != 'S' && prefix != 'M' && prefix != 'A') return null
         return trimmed.drop(1).toIntOrNull()?.takeIf { it > 0 }
     }
 
@@ -142,6 +173,8 @@ object Sources {
         val trimmed = label.trim()
         return trimmed.firstOrNull()?.uppercaseChar() == 'M' && labelNumber(trimmed) != null
     }
+
+    /** 0 per gli account Xtream, 1 per le liste M3U, 2 per le etichette ignote. */
 
     /**
      * Ordine delle etichette: prima gli account Xtream (S1, S2, S3), poi le
@@ -174,6 +207,9 @@ object Sources {
             while (number in used) number += 1
             "$M3U_LABEL_PREFIX$number"
         }
+        // Gli archivi hanno etichette `A1`…`A3`, interne come le altre: non si
+        // mostrano da nessuna parte (la riga porta il nome dell'archivio).
+        SourceType.ARCHIVE -> ARCHIVE_LABELS.firstOrNull { label -> taken.none { it == label } }
     }
 
     /**
@@ -299,10 +335,21 @@ object Sources {
             .filter { it.isNotEmpty() }
             .distinct()
 
-    /** 0 per gli account Xtream, 1 per le liste M3U, 2 per le etichette ignote. */
-    private fun rankOf(label: String): Int {
-        if (labelNumber(label) == null) return 2
-        return if (isM3uLabel(label)) 1 else 0
+    /**
+     * 0 per gli account Xtream, 1 per le liste M3U, 2 per gli archivi, 3 per le
+     * etichette ignote.
+     */
+    private fun rankOf(label: String): Int = when {
+        labelNumber(label) == null -> 3
+        isM3uLabel(label) -> 1
+        isArchiveLabel(label) -> 2
+        else -> 0
+    }
+
+    /** Vero per un'etichetta di archivio (`A1`, `A2`, `A3`). */
+    fun isArchiveLabel(label: String): Boolean {
+        val trimmed = label.trim()
+        return trimmed.firstOrNull()?.uppercaseChar() == 'A' && labelNumber(trimmed) != null
     }
 }
 
@@ -350,13 +397,22 @@ data class SourceAccount(val server: String, val username: String) {
         const val M3U_PREFIX = "m3u:"
 
         /** Partizione della voce della [source] nella sessione corrente. */
+        const val ARCHIVE_PREFIX = "archive:"
+
         fun of(source: Source, sessionServer: String, sessionUsername: String): SourceAccount =
             when (source.type) {
                 SourceType.XTREAM -> SourceAccount(sessionServer, sessionUsername)
                 SourceType.M3U -> forM3u(source.id)
+                SourceType.ARCHIVE -> forArchive(source.id)
             }
 
         /** Partizione di una sorgente M3U. */
         fun forM3u(sourceId: String): SourceAccount = SourceAccount("$M3U_PREFIX$sourceId", "")
+
+        /**
+         * Partizione dell'archivio: l'avanzamento dei suoi video resta separato
+         * da quello dell'account e delle liste, e non finisce in "Riprendi".
+         */
+        fun forArchive(sourceId: String): SourceAccount = SourceAccount("$ARCHIVE_PREFIX$sourceId", "")
     }
 }
