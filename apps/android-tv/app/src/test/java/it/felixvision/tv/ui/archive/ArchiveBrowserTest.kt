@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -146,14 +147,27 @@ class ArchiveBrowserTest {
         assertEquals(listOf(root, "$root/Film/"), dav.listings)
 
         // Indietro risale alla radice (l'azione scatta al rilascio del tasto).
-        rule.onNodeWithTag(ARCHIVE_BROWSER_TAG).performKeyInput {
-            pressKey(Key.Back)
-        }
+        // Il tasto parte dall'elenco, che è il figlio con il focus.
+        pressBackOnList()
         rule.waitForIdle()
 
         rule.onNodeWithTag(ARCHIVE_BREADCRUMB_TAG).assertTextEquals("NAS di casa")
         rule.onNodeWithTag(archiveRowTag("Film")).assertIsDisplayed()
         assertEquals(listOf(root, "$root/Film/", root), dav.listings)
+    }
+
+    /**
+     * Indietro dal nodo che ha davvero il focus. Il gestore sta sulla radice ma
+     * in Compose gli eventi risalgono dal nodo con il focus: il tasto va mandato
+     * al figlio, come fa il telecomando.
+     */
+    private fun pressBackOnList() {
+        val target = listOf(ARCHIVE_LIST_TAG, ARCHIVE_BREADCRUMB_TAG, ARCHIVE_BROWSER_TAG)
+            .firstOrNull { tag ->
+                rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+            }
+            ?: ARCHIVE_BROWSER_TAG
+        rule.onNodeWithTag(target).performKeyInput { pressKey(Key.Back) }
     }
 
     @Test
@@ -174,7 +188,7 @@ class ArchiveBrowserTest {
         }
         rule.waitForIdle()
 
-        rule.onNodeWithTag(ARCHIVE_BROWSER_TAG).performKeyInput { pressKey(Key.Back) }
+        pressBackOnList()
         rule.waitForIdle()
 
         assertEquals(1, exited)

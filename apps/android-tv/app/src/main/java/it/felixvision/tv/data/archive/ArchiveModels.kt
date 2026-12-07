@@ -184,8 +184,9 @@ object NaturalOrder : Comparator<String> {
         val remainingA = first.length - i
         val remainingB = second.length - j
         if (remainingA != 0 || remainingB != 0) return remainingA.compareTo(remainingB)
-        // Stesso testo a meno delle maiuscole: l'ordine resta stabile.
-        return first.compareTo(second)
+        // Stesso testo a meno delle maiuscole: pari merito. L'ordinamento è
+        // stabile, quindi resta l'ordine in cui il server li ha elencati.
+        return 0
     }
 }
 

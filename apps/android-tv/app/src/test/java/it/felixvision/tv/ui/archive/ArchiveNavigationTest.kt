@@ -131,7 +131,9 @@ class ArchiveNavigationTest {
     @Test
     fun `l'ordine naturale mette 2 prima di 10 e ignora le maiuscole`() {
         assertTrue(NaturalOrder.compare("clip 2.mp4", "clip 10.mp4") < 0)
-        assertTrue(NaturalOrder.compare("alfa", "Alfa") <= 0)
+        // Maiuscole e minuscole non contano: "alfa" e "Alfa" sono pari merito.
+        assertEquals(0, NaturalOrder.compare("alfa", "Alfa"))
+        assertEquals(0, NaturalOrder.compare("VACANZE", "vacanze"))
         assertTrue(NaturalOrder.compare("Vacanze", "vacanze 2") < 0)
     }
 }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -12,6 +13,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 /**
  * Client WebDAV: risposta 207 con `href` codificati e relativi, cartelle e file,
@@ -21,7 +24,13 @@ import org.junit.Test
  * Il server è finto ([MockWebServer]): nessun archivio vero, nessun indirizzo
  * reale. Gli indirizzi usati qui sono `https://dav.esempio.test` nei dati e il
  * server locale del test per il traffico: nessuna credenziale vera.
+ *
+ * Gira su Robolectric perché il lettore XML è quello di Android
+ * ([android.util.Xml]): nelle prove senza dispositivo restituisce il vero
+ * parser invece dello stub vuoto, così il 207 si legge davvero.
  */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
 class WebDavClientTest {
 
     private lateinit var server: MockWebServer

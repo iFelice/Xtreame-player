@@ -172,8 +172,8 @@ class ArchivePhotoViewerTest {
 
         rule.onNodeWithTag(ARCHIVE_VIEWER_INTERVAL_TAG).assertTextEquals("Ogni 3 s")
 
-        // Giù porta a 5 secondi (le scelte sono 3, 5, 10, 30) e la scelta si salva.
-        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.DirectionDown) }
+        // Su porta a 5 secondi (le scelte sono 3, 5, 10, 30) e la scelta si salva.
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.DirectionUp) }
         rule.waitForIdle()
         rule.onNodeWithTag(ARCHIVE_VIEWER_INTERVAL_TAG).assertTextEquals("Ogni 5 s")
         assertEquals(5, saved)
