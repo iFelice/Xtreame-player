@@ -368,13 +368,10 @@ internal fun ArchiveRow(
             containerColor = FvpColors.GlassSurface,
             focusedContainerColor = FvpColors.GlassSurface,
             pressedContainerColor = FvpColors.SurfaceElevated,
-            disabledContainerColor = FvpColors.GlassSurface,
         ),
         border = CardDefaults.border(
-            border = Border(BorderStroke(scale.dp(1f), FvpColors.GlassBorder), shape),
-            focusedBorder = Border(BorderStroke(scale.dp(2f), FvpColors.GreenFocus), shape),
-            pressedBorder = Border(BorderStroke(scale.dp(2f), FvpColors.GreenFocus), shape),
-            disabledBorder = Border(BorderStroke(scale.dp(1f), FvpColors.GlassBorder), shape),
+            focusedBorder = Border(BorderStroke(scale.dp(2f), FvpColors.GreenFocus)),
+            pressedBorder = Border(BorderStroke(scale.dp(2f), FvpColors.GreenFocus)),
         ),
     ) {
         Row(

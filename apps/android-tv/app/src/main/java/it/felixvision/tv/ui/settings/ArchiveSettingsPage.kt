@@ -295,7 +295,8 @@ internal fun SettingsArchivePage(
             verticalArrangement = Arrangement.spacedBy(scale.settingsRowSpacing),
         ) {
             Text(
-                text = "Nuovo archivio",
+                text = form?.let { if (it.id == null) "Nuovo archivio" else "Modifica archivio" }
+                    ?: "Nuovo archivio",
                 color = FvpColors.TextPrimary,
                 fontSize = scale.sp(16f),
                 fontWeight = FontWeight.SemiBold,

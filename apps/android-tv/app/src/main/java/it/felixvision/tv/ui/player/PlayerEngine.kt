@@ -754,7 +754,7 @@ class PlayerEngine(
                 )
             }
         }
-        val target = when (val currentSource = source) {
+        val target: StreamTarget = when (val currentSource = source) {
             is PlaybackSource.Live -> {
                 val channel = currentLiveChannel() ?: return null
                 StreamTarget.Live(
