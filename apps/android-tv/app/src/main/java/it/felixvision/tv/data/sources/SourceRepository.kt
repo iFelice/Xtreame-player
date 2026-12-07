@@ -43,12 +43,17 @@ class SourceRepository(
     fun listsVisible(): Boolean = listsVisibility.listsVisible()
 
     /**
-     * Solo le sorgenti abilitate, in ordine di etichetta. Con l'interruttore
-     * generale spento non c'è nessuna lista M3U, anche se le singole liste
-     * restano accese nelle Impostazioni.
+     * Solo le sorgenti abilitate **del catalogo**, in ordine di etichetta. Con
+     * l'interruttore generale spento non c'è nessuna lista M3U, anche se le
+     * singole liste restano accese nelle Impostazioni.
+     *
+     * Gli **archivi WebDAV** non compaiono qui: non alimentano Film, Serie,
+     * Live, Cerca, Preferiti e Novità, la sezione Archivio li legge dal proprio
+     * repository. Nelle Impostazioni restano visibili con [sources].
      */
     suspend fun enabledSources(): List<Source> {
         val enabled = Sources.enabled(store.load())
+            .filter { it.type != SourceType.ARCHIVE }
         if (listsVisible()) return enabled
         return enabled.filter { it.type != SourceType.M3U }
     }
