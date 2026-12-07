@@ -114,7 +114,8 @@ class WebDavClientTest {
                     hrefs = listOf(
                         "/dav/",
                         "/dav/Foto%20estate/",
-                        "vacanze%E8.mp4",
+                        // Percent-encoding UTF-8 di "vacanzeè.mp4".
+                        "vacanze%C3%A8.mp4",
                     ),
                     folder = "/dav/",
                 ),
