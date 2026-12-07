@@ -62,6 +62,32 @@ sealed interface PlaybackSource {
     data class Series(
         val playback: SeriesPlayback,
     ) : PlaybackSource
+
+    /**
+     * Video dell'**archivio** WebDAV (sola lettura).
+     *
+     * Le credenziali dell'archivio non stanno qui: la sessione del player porta
+     * l'[it.felixvision.tv.data.archive.Archive] in [PlayerSession.archive] e il
+     * motore costruisce la sorgente dati con
+     * [it.felixvision.tv.data.archive.ArchiveHttpDataSource], che manda
+     * l'intestazione di autenticazione al solo host dell'archivio.
+     *
+     * @property archiveId identificativo stabile dell'archivio (chiave `arc_…`).
+     * @property folderUrl cartella di provenienza: Successivo e Precedente
+     *   scorrono i video di **questa** cartella, nell'ordine dell'elenco.
+     * @property videos video della cartella, nell'ordine naturale.
+     * @property startIndex posizione del video aperto dentro [videos].
+     */
+    data class Archive(
+        val archiveId: String,
+        val archiveName: String,
+        val folderUrl: String,
+        val videos: List<it.felixvision.tv.data.archive.ArchiveEntry>,
+        val startIndex: Int = 0,
+    ) : PlaybackSource {
+        override fun toString(): String =
+            "PlaybackSource.Archive(archiveId=$archiveId, size=${videos.size}, startIndex=$startIndex)"
+    }
 }
 
 /**
@@ -83,6 +109,12 @@ data class PlayerSession(
      * salvata riparte subito, senza la finestra "Riprendi".
      */
     val autoResume: Boolean = false,
+    /**
+     * Archivio WebDAV della sessione: solo per [PlaybackSource.Archive], `null`
+     * per tutto il resto. Contiene le credenziali Basic e resta in memoria per
+     * il tempo della riproduzione; `toString` della sessione non le stampa.
+     */
+    val archive: it.felixvision.tv.data.archive.Archive? = null,
 ) {
     override fun toString(): String = "PlayerSession(id=$id, source=$source)"
 }

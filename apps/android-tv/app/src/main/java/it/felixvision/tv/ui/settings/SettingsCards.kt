@@ -72,8 +72,8 @@ const val SETTINGS_CARD_APP_TAG = "settings_card_app"
 const val SETTINGS_CARD_BACKUP_TAG = "settings_card_backup"
 const val SETTINGS_CARD_LOG_TAG = "settings_card_log"
 const val SETTINGS_CARD_REMOTE_TAG = "settings_card_remote"
+const val SETTINGS_CARD_ARCHIVE_TAG = "settings_card_archive"
 const val SETTINGS_CARD_COMING_SOON_TAG = "settings_card_coming_soon"
-const val SETTINGS_CARD_COMING_SOON_2_TAG = "settings_card_coming_soon_2"
 
 /** Pallino della card Log quando ci sono messaggi da verificare. */
 const val SETTINGS_LOG_DOT_TAG = "settings_card_log_dot"
@@ -100,9 +100,15 @@ const val SETTINGS_REMOTE_TITLE = "Connessione remota"
 /** Riga di stato della card "Connessione remota". */
 const val SETTINGS_REMOTE_STATUS = "QR e codice"
 
-/** Titolo dei due segnaposto e riga di stato. */
+/** Titolo del segnaposto rimasto e riga di stato. */
 const val SETTINGS_COMING_SOON_TITLE = "In arrivo"
 const val SETTINGS_COMING_SOON_STATUS = "Prossimamente"
+
+/** Titolo della card e della pagina dell'archivio e riga di stato. */
+const val SETTINGS_ARCHIVE_TITLE = "Archivio"
+const val SETTINGS_ARCHIVE_STATUS_NONE = "Nessun archivio"
+const val SETTINGS_ARCHIVE_STATUS_ONE = "1 archivio"
+
 
 /** Suffisso del tag della riga di stato, del titolo e dell'icona di una card. */
 const val SETTINGS_CARD_STATUS_SUFFIX = "_status"
@@ -194,7 +200,7 @@ object SettingsCardDimens {
     /** Opacità delle card segnaposto ("In arrivo"): spente, non spariscono. */
     const val PLACEHOLDER_ALPHA = 0.45f
 
-    /** Card per riga: la griglia è 4 + 4 + 4. */
+    /** Card per riga: la griglia è 4 + 4 + 3. */
     const val CARDS_PER_ROW = 4
 
     /** Margine orizzontale della griglia, come il resto delle Impostazioni. */
@@ -205,17 +211,21 @@ object SettingsCardDimens {
 }
 
 /**
- * Le dodici card della griglia Impostazioni, quattro per riga, nell'ordine in
+ * Le undici card della griglia Impostazioni, quattro per riga, nell'ordine in
  * cui compaiono: Account, Aspetto, Contenuti protetti, VPN / Catalogo, Player,
- * App, Backup / Log, Connessione remota, In arrivo, In arrivo.
+ * App, Backup / Log, Connessione remota, Archivio, In arrivo.
  *
  * Ogni card apre la pagina della sua funzione. Le icone riusano i drawable già
  * presenti dove esistono (`ic_replay` per il Catalogo) e ne aggiungono di nuovi
  * a tratto semplice dove mancavano.
  *
- * I due segnaposto non sono una funzione: mostrano "In arrivo" con la riga
- * "Prossimamente", hanno il fondo spento e non si aprono. Non prendono il focus,
- * quindi con il telecomando si passa oltre, come se non ci fossero.
+ * La card **Archivio** prende il posto di uno dei due segnaposto "In arrivo":
+ * mostra quanti archivi WebDAV sono configurati e apre la pagina con l'elenco,
+ * il modulo e il pulsante "Prova connessione".
+ *
+ * Il segnaposto rimasto non è una funzione: mostra "In arrivo" con la riga
+ * "Prossimamente", ha il fondo spento e non si apre. Non prende il focus,
+ * quindi con il telecomando si passa oltre, come se non ci fosse.
  */
 enum class SettingsCard(
     val title: String,
@@ -234,15 +244,10 @@ enum class SettingsCard(
     Backup(SETTINGS_BACKUP_TITLE, SETTINGS_CARD_BACKUP_TAG, R.drawable.ic_settings_backup),
     Log(SETTINGS_LOG_TITLE, SETTINGS_CARD_LOG_TAG, R.drawable.ic_settings_log),
     Remote(SETTINGS_REMOTE_TITLE, SETTINGS_CARD_REMOTE_TAG, R.drawable.ic_settings_remote),
+    Archive(SETTINGS_ARCHIVE_TITLE, SETTINGS_CARD_ARCHIVE_TAG, R.drawable.ic_settings_archive),
     ComingSoon(
         SETTINGS_COMING_SOON_TITLE,
         SETTINGS_CARD_COMING_SOON_TAG,
-        R.drawable.ic_nav_sparkles,
-        placeholder = true,
-    ),
-    ComingSoon2(
-        SETTINGS_COMING_SOON_TITLE,
-        SETTINGS_CARD_COMING_SOON_2_TAG,
         R.drawable.ic_nav_sparkles,
         placeholder = true,
     ),
@@ -281,7 +286,16 @@ data class SettingsCardsState(
     val updateStatus: AppUpdateStatus = AppUpdateStatus.Checking,
     /** Messaggi nel Log da verificare: 0 nessun problema. */
     val logCount: Int = 0,
+    /** Archivi WebDAV configurati: riga di stato della card Archivio. */
+    val archiveCount: Int = 0,
 )
+
+/** Riga di stato della card Archivio: nessuno, uno, "3 archivi". */
+fun archiveCardStatusLine(count: Int): String = when (count) {
+    0 -> SETTINGS_ARCHIVE_STATUS_NONE
+    1 -> SETTINGS_ARCHIVE_STATUS_ONE
+    else -> "$count archivi"
+}
 
 /** "<username> · scade <gg/mm/aaaa>"; senza scadenza resta il solo username. */
 fun accountStatusLine(username: String, expiresAtEpochSeconds: Long?): String {
@@ -352,8 +366,8 @@ fun settingsCardStatuses(state: SettingsCardsState): Map<SettingsCard, SettingsC
     SettingsCard.Backup to SettingsCardStatus(text = SETTINGS_BACKUP_STATUS),
     SettingsCard.Log to SettingsCardStatus(text = logCardStatusLine(state.logCount)),
     SettingsCard.Remote to SettingsCardStatus(text = SETTINGS_REMOTE_STATUS),
+    SettingsCard.Archive to SettingsCardStatus(text = archiveCardStatusLine(state.archiveCount)),
     SettingsCard.ComingSoon to SettingsCardStatus(text = SETTINGS_COMING_SOON_STATUS),
-    SettingsCard.ComingSoon2 to SettingsCardStatus(text = SETTINGS_COMING_SOON_STATUS),
 )
 
 /** Riga di stato della card Player: l'intervallo attuale dello zapping. */

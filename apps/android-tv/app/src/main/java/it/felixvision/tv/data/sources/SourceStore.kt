@@ -61,6 +61,14 @@ class EncryptedSourceStore(
     private val json: Json = FvpJson,
     private val m3uUrls: () -> List<String> = { emptyList() },
     private val onDecryptionFailure: (Throwable) -> Unit = {},
+    /**
+     * Archivi WebDAV configurati. Le credenziali Basic vivono nel loro blob
+     * cifrato ([it.felixvision.tv.data.archive.EncryptedArchiveStore]): qui si
+     * salda soltanto una riga di tipo [SourceType.ARCHIVE] con lo stesso
+     * identificativo, così l'archivio compare fra le sorgenti con il suo
+     * interruttore "Mostra" e senza duplicare utente e password.
+     */
+    private val archives: () -> List<it.felixvision.tv.data.archive.Archive> = { emptyList() },
 ) : SourceStore {
 
     /** Indirizzi delle liste attualmente configurate, senza vuoti né doppioni. */
@@ -74,8 +82,13 @@ class EncryptedSourceStore(
         configuredM3uUrls().associateBy { url -> Sources.m3uId(url) }
 
     override suspend fun load(): List<Source> = loadAll().filter { source ->
-        // Senza indirizzo la lista non esiste, anche se la riga era salvata.
-        source.type != SourceType.M3U || source.m3uUrl != null
+        when (source.type) {
+            // Senza indirizzo la lista non esiste, anche se la riga era salvata.
+            SourceType.M3U -> source.m3uUrl != null
+            // Un archivio esiste finché la sua riga cifrata c'è.
+            SourceType.ARCHIVE -> true
+            SourceType.XTREAM -> true
+        }
     }
 
     override suspend fun loadAll(): List<Source> {
@@ -84,10 +97,16 @@ class EncryptedSourceStore(
         // Posizioni: le liste accese restano davanti, quelle spente in coda, i
         // numeri compatti 1…n (la posizione è il numero dell'etichetta).
         val completed = Sources.normalizeM3uPositions(ensureM3uSources(normalized))
-        if (completed != stored) writeStored(completed)
+        val withArchives = ensureArchiveSources(completed)
+        // Il blob dell'elenco conserva solo i riferimenti: utente e password
+        // degli archivi restano nel loro blob cifrato e qui non si riscrivono.
+        val toStore = withArchives.map { source ->
+            if (source.type == SourceType.ARCHIVE) source.copy(archive = null) else source
+        }
+        if (toStore != stored) writeStored(toStore)
         val configured = configuredM3uIds()
         return Sources.ordered(
-            completed.map { source ->
+            withArchives.map { source ->
                 if (source.type == SourceType.M3U) {
                     // Il nome del file resta ricordato anche quando la lista esce
                     // dall'indice: serve alle righe e al Log.
@@ -104,7 +123,11 @@ class EncryptedSourceStore(
     }
 
     override suspend fun save(sources: List<Source>) {
-        writeStored(sanitize(sources))
+        writeStored(
+            sanitize(sources).map { source ->
+                if (source.type == SourceType.ARCHIVE) source.copy(archive = null) else source
+            },
+        )
     }
 
     /**
@@ -115,6 +138,13 @@ class EncryptedSourceStore(
      */
     private fun sanitize(sources: List<Source>): List<Source> {
         val configured = configuredM3uIds()
+        // Le righe degli archivi non si toccano qui: le gestisce
+        // [ensureArchiveSources] a partire dal blob cifrato degli archivi.
+        val archives = sources
+            .filter { it.type == SourceType.ARCHIVE }
+            .map { it.copy(archive = null) }
+            .distinctBy { it.id }
+            .take(it.felixvision.tv.data.archive.Archives.MAX_ARCHIVES)
         val xtream = sources
             .filter { it.type == SourceType.XTREAM && it.xtream != null }
             .distinctBy { it.id }
@@ -135,7 +165,7 @@ class EncryptedSourceStore(
                     m3uName = source.m3uName ?: url?.let { Sources.fileNameOf(it) },
                 )
             }
-        return xtream + lists
+        return xtream + lists + archives
     }
 
     /**
@@ -162,6 +192,50 @@ class EncryptedSourceStore(
                 enabled = true,
                 m3uUrl = url,
                 m3uName = Sources.fileNameOf(url),
+            )
+        }
+        return result
+    }
+
+    /**
+     * Allinea le righe di tipo [SourceType.ARCHIVE] agli archivi configurati:
+     * una riga per archivio, con lo stesso identificativo, l'etichetta `A1`…
+     * `A3` assegnata una volta (e mai riassegnata) e l'interruttore "Mostra";
+     * le righe di archivi rimossi spariscono.
+     *
+     * È il punto in cui i due archivi si incontrano: il blob cifrato degli
+     * archivi (credenziali Basic) e il blob delle sorgenti (tipo, etichetta,
+     * interruttore). Nessuna credenziale passa di qui.
+     */
+    private fun ensureArchiveSources(stored: List<Source>): List<Source> {
+        val configured = archives()
+            .filter { it.id.isNotBlank() }
+            .take(it.felixvision.tv.data.archive.Archives.MAX_ARCHIVES)
+        val configuredIds = configured.mapTo(HashSet()) { it.id }
+        // Le righe di archivi spariti escono dall'elenco: l'archivio non c'è più.
+        val kept = stored.filter { it.type != SourceType.ARCHIVE || it.id in configuredIds }
+        val taken = kept.mapTo(HashSet()) { it.label }
+        val result = kept.toMutableList()
+        for (archive in configured) {
+            val existing = result.indexOfFirst { it.type == SourceType.ARCHIVE && it.id == archive.id }
+            if (existing >= 0) {
+                val row = result[existing]
+                if (row.enabled != archive.enabled || row.archive?.name != archive.name) {
+                    result[existing] = row.copy(enabled = archive.enabled, archive = archive)
+                } else if (row.archive == null) {
+                    result[existing] = row.copy(archive = archive)
+                }
+                continue
+            }
+            val label = Sources.nextLabel(SourceType.ARCHIVE, taken)
+                ?: it.felixvision.tv.data.archive.Archives.label(result.count { source -> source.type == SourceType.ARCHIVE })
+            taken += label
+            result += Source(
+                id = archive.id,
+                type = SourceType.ARCHIVE,
+                label = label,
+                enabled = archive.enabled,
+                archive = archive,
             )
         }
         return result
@@ -280,6 +354,16 @@ class EncryptedSourceStore(
         fun toSource(): Source? {
             val sourceType = SourceType.fromStorage(type) ?: return null
             if (id.isBlank() || label.isBlank()) return null
+            // La riga dell'archivio è solo un riferimento: se l'archivio non
+            // c'è più (blob rimosso), la riga esce dall'elenco.
+            if (sourceType == SourceType.ARCHIVE) {
+                return Source(
+                    id = id,
+                    type = SourceType.ARCHIVE,
+                    label = label,
+                    enabled = enabled,
+                )
+            }
             val credentials = if (sourceType == SourceType.XTREAM) {
                 if (server.isNullOrBlank() || username.isNullOrBlank() || password.isNullOrEmpty()) {
                     return null

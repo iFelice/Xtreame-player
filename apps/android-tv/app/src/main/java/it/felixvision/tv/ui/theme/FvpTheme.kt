@@ -75,6 +75,9 @@ object FvpColors {
     val ContinuaActive = Color(0xFF38BDF8)
     val PreferitiActive = Color(0xFFFBBF24)
     val CercaActive = Color(0xFFA78BFA)
+
+    /** Archivio WebDAV: blu ghiaccio, distinto da tutte le altre voci. */
+    val ArchivioActive = Color(0xFF67E8F9)
     val ImpostazioniActive = Color(0xFFFFFFFF)
     val Inactive = Color(0xFFAEAEB2)
 }
@@ -87,6 +90,7 @@ object DrawerColors {
     val Continua = FvpColors.ContinuaActive
     val Preferiti = FvpColors.PreferitiActive
     val Cerca = FvpColors.CercaActive
+    val Archivio = FvpColors.ArchivioActive
     val Impostazioni = FvpColors.ImpostazioniActive
     val Inactive = FvpColors.Inactive
 }

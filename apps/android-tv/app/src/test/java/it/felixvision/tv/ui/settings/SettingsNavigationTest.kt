@@ -50,6 +50,7 @@ private const val FAKE_APP_TAG = "fake_app_page"
 private const val FAKE_BACKUP_TAG = "fake_backup_page"
 private const val FAKE_LOG_TAG = "fake_log_page"
 private const val FAKE_REMOTE_TAG = "fake_remote_page"
+private const val FAKE_ARCHIVE_TAG = "fake_archive_page"
 private const val FAKE_BACKUP_FLOW_TAG = "fake_backup_flow_page"
 
 /** Suffisso del pulsante che riceve il focus dentro una pagina segnaposto. */
@@ -97,9 +98,9 @@ class SettingsNavigationTest {
         SettingsCard.Backup -> FAKE_BACKUP_TAG
         SettingsCard.Log -> FAKE_LOG_TAG
         SettingsCard.Remote -> FAKE_REMOTE_TAG
-        // I segnaposto non hanno una pagina: non si aprono.
+        SettingsCard.Archive -> FAKE_ARCHIVE_TAG
+        // Il segnaposto non ha una pagina: non si apre.
         SettingsCard.ComingSoon -> ""
-        SettingsCard.ComingSoon2 -> ""
     }
 
     @Test
@@ -186,7 +187,7 @@ class SettingsNavigationTest {
     }
 
     @Test
-    fun `all'ingresso c'è solo la griglia, con il titolo e le dodici card`() {
+    fun `all'ingresso c'è solo la griglia, con il titolo e le undici card`() {
         showNavigation()
 
         rule.onNodeWithTag(SETTINGS_TITLE_TAG).assertTextEquals(SETTINGS_TITLE)
@@ -330,6 +331,9 @@ class SettingsNavigationTest {
                     },
                     remotePage = { pageModifier, entryFocus ->
                         FakeSettingsPage(pageModifier, scale, FAKE_REMOTE_TAG, entryFocus = entryFocus)
+                    },
+                    archivePage = { pageModifier, entryFocus ->
+                        FakeSettingsPage(pageModifier, scale, FAKE_ARCHIVE_TAG, entryFocus = entryFocus)
                     },
                 )
             }

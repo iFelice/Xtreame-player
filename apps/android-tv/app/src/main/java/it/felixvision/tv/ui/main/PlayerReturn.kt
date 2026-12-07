@@ -13,5 +13,5 @@ fun playerReturnTarget(source: PlaybackSource): PlayerReturnTarget = when (sourc
         source.returnToGuide -> PlayerReturnTarget.GUIDE
         else -> PlayerReturnTarget.LIVE
     }
-    is PlaybackSource.Movie, is PlaybackSource.Series -> PlayerReturnTarget.NONE
+    is PlaybackSource.Movie, is PlaybackSource.Series, is PlaybackSource.Archive -> PlayerReturnTarget.NONE
 }
