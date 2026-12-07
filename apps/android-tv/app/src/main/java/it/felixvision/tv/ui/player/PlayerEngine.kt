@@ -754,7 +754,11 @@ class PlayerEngine(
                 )
             }
         }
-        val target: StreamTarget = when (val currentSource = source) {
+        // Archivio: l'indirizzo è già assoluto e non contiene credenziali
+        // (viaggiano nell'intestazione della sorgente dati). Non passa da
+        // [StreamUrls.build], che compone indirizzi Xtream.
+        if (source is PlaybackSource.Archive) return currentArchiveVideo()?.url
+        val target = when (val currentSource = source) {
             is PlaybackSource.Live -> {
                 val channel = currentLiveChannel() ?: return null
                 StreamTarget.Live(
@@ -782,9 +786,8 @@ class PlayerEngine(
                     containerExtension = current.episode.containerExtension,
                 )
             }
-            // Archivio: l'indirizzo è già assoluto e non contiene credenziali
-            // (viaggiano nell'intestazione della sorgente dati).
-            is PlaybackSource.Archive -> currentArchiveVideo()?.url ?: return null
+            // L'archivio è già uscito qui sopra.
+            is PlaybackSource.Archive -> return null
         }
         return StreamUrls.build(
             server = session.server,
