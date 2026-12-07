@@ -63,9 +63,12 @@ object ImageHeaders {
         synchronized(lock) {
             val cleaned = HashMap<String, Map<String, String>>(headers.size)
             for ((url, values) in headers) {
+                // Un `tvg-logo` vuoto non si chiede mai: nessuna chiave vuota.
+                val key = canonical(url)
+                if (key.isEmpty()) continue
                 val normalized = normalize(values)
                 if (normalized.isEmpty()) continue
-                cleaned[canonical(url)] = normalized
+                cleaned[key] = normalized
             }
             if (cleaned.isEmpty()) {
                 bySource.remove(sourceId)
