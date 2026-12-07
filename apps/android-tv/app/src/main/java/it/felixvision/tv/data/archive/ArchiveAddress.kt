@@ -5,7 +5,7 @@ import java.net.URI
 /**
  * Esito della validazione di un indirizzo di archivio.
  *
- * Regola di prodotto (non negoziabile): **solo https://**. `http://` è ammesso
+ * Regola di prodotto (non negoziabile): solo `https`, mentre `http` è ammesso
  * unicamente per indirizzi di **rete privata** (192.168.x.x, 10.x.x.x,
  * 172.16-31.x.x), dove TLS non aggiunge nulla e i NAS casalinghi parlan spesso
  * solo in chiaro. Ogni altro caso viene rifiutato con un messaggio leggibile.

@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.DefaultHttpDataSource
 import it.felixvision.tv.core.AppLog
 
@@ -31,51 +32,56 @@ import it.felixvision.tv.core.AppLog
 class ArchiveHttpDataSource(
     private val archiveOrigin: String,
     private val credentials: ArchiveCredentials,
-    private val delegateFactory: DataSource.Factory = DefaultHttpDataSource.Factory()
-        .setAllowCrossProtocolRedirects(false),
 ) : BaseDataSource(/* isNetwork= */ true) {
 
-    private var current: BaseDataSource? = null
+    /**
+     * Sorgente vera: [DefaultHttpDataSource] gestisce già `Range`, le richieste
+     * parziali, i redirect in-protocollo e la ripresa dopo un'interruzione.
+     */
+    private var current: DefaultHttpDataSource? = null
     private var open = false
 
     override fun open(dataSpec: DataSpec): Long {
         val url = dataSpec.uri.toString()
         if (ArchiveAddresses.originOf(url) != archiveOrigin) {
-            // Redirect verso un altro host: nessuna credenziale e nessuna
-            // richiesta. L'errore arriva al player come errore di lettura.
+            // Host diverso da quello dell'archivio: nessuna credenziale e
+            // nessuna richiesta. Il player lo vede come errore di lettura.
             throw ArchiveHostMismatchException()
         }
         transferInitializing(dataSpec)
-        val spec = dataSpec.withRequestHeaders(
-            dataSpec.requestHeaders + mapOf("Authorization" to credentials.basicHeader()),
+        // L'intestazione si aggiunge **qui**, per la singola richiesta: le
+        // proprietà predefinite non vengono usate, così valgono solo per
+        // l'origine controllata poco sopra.
+        val spec = dataSpec.withAdditionalHeaders(
+            mapOf("Authorization" to credentials.basicHeader()),
         )
-        val source = delegateFactory.createDataSource()
-        (source as? BaseDataSource)?.let { base ->
-            base.addTransferListener(
-                object : androidx.media3.datasource.TransferListener {
-                    override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) =
-                        transferInitializing(dataSpec)
+        val source = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(false)
+            .createDataSource()
+        source.addTransferListener(
+            object : TransferListener {
+                override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) =
+                    transferInitializing(dataSpec)
 
-                    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) =
-                        transferStarted(dataSpec)
+                override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) =
+                    transferStarted(dataSpec)
 
-                    override fun onBytesTransferred(
-                        source: DataSource,
-                        dataSpec: DataSpec,
-                        isNetwork: Boolean,
-                        bytesTransferred: Int,
-                    ) = bytesTransferred(bytesTransferred)
+                override fun onBytesTransferred(
+                    source: DataSource,
+                    dataSpec: DataSpec,
+                    isNetwork: Boolean,
+                    bytesTransferred: Int,
+                ) = bytesTransferred(bytesTransferred)
 
-                    override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) =
-                        transferEnded()
-                },
-            )
-        }
-        current = source as? BaseDataSource
+                override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) =
+                    transferEnded()
+            },
+        )
+        current = source
         val length = try {
             source.open(spec)
         } catch (error: Exception) {
-            AppLog.warn("Archivio: apertura video non riuscita su ${WebDavClient.logTarget(url)}")
+            AppLog.warn("Archivio: apertura non riuscita su ${WebDavClient.logTarget(url)}")
             throw error
         }
         open = true

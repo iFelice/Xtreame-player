@@ -348,7 +348,9 @@ class AppContainer(
             // Le sorgenti mostrano l'archivio fra le altre, con l'interruttore
             // "Mostra": qui passano solo id, etichetta e interruttore, mai le
             // credenziali Basic (che restano nel blob dell'archivio).
-            archives = { runCatching { archiveStore.load() }.getOrDefault(emptyList()) },
+            // Lettura senza sospensione, solo per comporre l'elenco delle
+            // sorgenti: le credenziali Basic restano nel blob dell'archivio.
+            archives = { runCatching { archiveStore.loadBlocking() }.getOrDefault(emptyList()) },
         )
     }
 

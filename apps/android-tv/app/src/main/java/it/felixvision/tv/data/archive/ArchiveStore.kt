@@ -132,15 +132,33 @@ class EncryptedArchiveStore(
 
     override val revision: StateFlow<Long> = _revision.asStateFlow()
 
-    override suspend fun load(): List<Archive> = mutex.withLock {
-        val stored = read() ?: return@withLock emptyList()
-        val sanitized = sanitize(stored)
-        if (sanitized != stored) write(sanitized)
-        Archives.ordered(sanitized)
+    /**
+     * Lettura **senza sospensione**, per chi compone un elenco già pronto
+     * (l'elenco delle sorgenti nelle Impostazioni). Non prende il lock: legge
+     * una volta il blob e se lo tiene in un'istantanea aggiornata da ogni
+     * scrittura, così non può aspettare una scrittura in corso né bloccarla.
+     */
+    override fun loadBlocking(): List<Archive> = Archives.ordered(snapshot.get())
+
+    /** Istantanea dell'elenco, aggiornata dopo ogni modifica riuscita. */
+    private val snapshot = java.util.concurrent.atomic.AtomicReference<List<Archive>>(emptyList())
+
+    override suspend fun load(): List<Archive> {
+        val loaded = mutex.withLock {
+            val stored = read() ?: return@withLock emptyList()
+            val sanitized = sanitize(stored)
+            if (sanitized != stored) write(sanitized)
+            Archives.ordered(sanitized)
+        }
+        // L'istantanea resta allineata anche per chi legge senza sospensione.
+        snapshot.set(loaded)
+        return loaded
     }
 
     override suspend fun save(archives: List<Archive>) {
-        mutex.withLock { write(sanitize(archives)) }
+        val sanitized = sanitize(archives)
+        mutex.withLock { write(sanitized) }
+        snapshot.set(sanitized)
         _revision.value += 1L
     }
 
@@ -156,6 +174,7 @@ class EncryptedArchiveStore(
             write(sanitize(current + withId))
             withId
         }
+        snapshot.set(runCatching { loadNow() }.getOrDefault(emptyList()))
         _revision.value += 1L
         return added
     }
@@ -166,6 +185,7 @@ class EncryptedArchiveStore(
             if (current.none { it.id == archive.id }) return@withLock
             write(sanitize(current.map { if (it.id == archive.id) archive.copy(id = it.id) else it }))
         }
+        snapshot.set(runCatching { loadNow() }.getOrDefault(emptyList()))
         _revision.value += 1L
     }
 
@@ -176,6 +196,7 @@ class EncryptedArchiveStore(
             if (remaining == current) return@withLock
             write(sanitize(remaining))
         }
+        snapshot.set(runCatching { loadNow() }.getOrDefault(emptyList()))
         _revision.value += 1L
     }
 
@@ -188,6 +209,7 @@ class EncryptedArchiveStore(
             if (updated == current) return@withLock
             write(sanitize(updated))
         }
+        snapshot.set(runCatching { loadNow() }.getOrDefault(emptyList()))
         _revision.value += 1L
     }
 
@@ -204,6 +226,12 @@ class EncryptedArchiveStore(
             archive.copy(name = archive.name.trim().take(Archives.MAX_NAME_LENGTH))
         }
         .take(Archives.MAX_ARCHIVES)
+
+    /** Rilettura dell'istantanea dopo una scrittura. */
+    private suspend fun loadNow(): List<Archive> {
+        val stored = read().orEmpty()
+        return Archives.ordered(sanitize(stored))
+    }
 
     private suspend fun read(): List<Archive>? {
         val encoded = preferences.read(KEY_ARCHIVES) ?: return null
@@ -290,6 +318,14 @@ interface ArchiveStore {
 
     /** Archivi, in ordine di nome. */
     suspend fun load(): List<Archive>
+
+    /**
+     * Archivio **istantaneo** (mai in sospensione, nessun accesso al disco): lo
+     * usano le parti che devono comporre un elenco già pronto, come la lista
+     * delle sorgenti nelle Impostazioni. Parte vuoto e si riempie dopo la prima
+     * [load] o scrittura.
+     */
+    fun loadBlocking(): List<Archive> = emptyList()
 
     /** Sostituisce l'elenco (massimo tre). */
     suspend fun save(archives: List<Archive>)

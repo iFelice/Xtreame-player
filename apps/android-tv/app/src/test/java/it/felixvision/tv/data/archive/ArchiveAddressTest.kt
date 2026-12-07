@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Indirizzi dell'archivio: **solo https://**, `http://` unicamente per la rete
+ * Indirizzi dell'archivio: solo `https`, `http` unicamente per la rete
  * privata, messaggi chiari per tutto il resto.
  *
  * Valori dimostrativi: `https://dav.esempio.test` e `http://192.168.1.50`, come
