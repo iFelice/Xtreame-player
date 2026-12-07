@@ -270,12 +270,10 @@ class WebDavClientTest {
 
     @Test
     fun `i metodi che scrivono non sono rappresentabili`() {
-        assertEquals(setOf("PROPFIND", "GET"), WebDavClient.DavMethod.entries.map { it.name }.toSet())
-        WebDavClient.FORBIDDEN_METHODS.forEach { method ->
-            assertTrue(
-                "Il client non deve conoscere $method",
-                WebDavClient.DavMethod.entries.none { it.name == method },
-            )
+        // L'insieme dei metodi del client è chiuso e contiene solo letture.
+        assertEquals(setOf("PROPFIND", "GET"), WebDavClient.ALLOWED_METHODS)
+        WebDavClient.FORBIDDEN_METHODS.forEach { forbidden ->
+            assertTrue("Il client non deve conoscere $forbidden", forbidden !in WebDavClient.ALLOWED_METHODS)
         }
     }
 

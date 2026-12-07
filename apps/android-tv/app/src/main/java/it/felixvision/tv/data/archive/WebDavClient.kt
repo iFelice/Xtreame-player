@@ -245,6 +245,9 @@ class WebDavClient(
         /** Metodi HTTP rappresentabili dal client: **solo** lettura. */
         enum class DavMethod { PROPFIND, GET }
 
+        /** Nomi dei soli metodi rappresentabili, per i test. */
+        val ALLOWED_METHODS: Set<String> = DavMethod.entries.mapTo(LinkedHashSet()) { it.name }
+
         /** Metodi vietati: esistono qui solo per i test, non si usano mai. */
         val FORBIDDEN_METHODS: Set<String> =
             setOf("PUT", "DELETE", "MKCOL", "MOVE", "COPY", "PROPPATCH", "LOCK", "UNLOCK")

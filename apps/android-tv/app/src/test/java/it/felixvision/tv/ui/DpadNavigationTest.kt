@@ -184,6 +184,8 @@ class DpadNavigationTest {
         ) {
             Box(modifier = Modifier.fillMaxSize().testTag("main_content_box")) {
                 when (selectedTab) {
+                    // Archivio: la sezione vera legge la rete, qui non si compone.
+                    DrawerSection.Archivio -> Unit
                     DrawerSection.Novita -> {
                         NovitaSection(
                             recentFilms = fakeVodStreams(),
@@ -429,6 +431,7 @@ class DpadNavigationTest {
                     DrawerSection.Impostazioni -> rule.onNodeWithTag("impostazioni_first").assertIsDisplayed()
                     DrawerSection.GuidaTv -> rule.onNodeWithText("disponibile nel prossimo aggiornamento").assertIsDisplayed()
                     DrawerSection.Cerca -> Unit
+                    DrawerSection.Archivio -> Unit
                 }
                 val tag = when (section) {
                     DrawerSection.Novita -> "novita_film_201"
@@ -439,6 +442,7 @@ class DpadNavigationTest {
                     DrawerSection.Impostazioni -> "impostazioni_first"
                     DrawerSection.GuidaTv -> "guide_tv_section"
                     DrawerSection.Cerca -> "cerca_section"
+                    DrawerSection.Archivio -> "main_content_box"
                 }
                 rule.onNodeWithTag(tag).performKeyInput { pressKey(Key.Back) }
                 rule.waitForIdle()
