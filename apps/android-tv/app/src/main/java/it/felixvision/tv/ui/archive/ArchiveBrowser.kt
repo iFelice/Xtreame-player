@@ -302,7 +302,12 @@ fun ArchiveBrowser(
                         items = entries,
                         key = { _, entry -> entry.url },
                     ) { _, entry ->
-                        val requester = rowFocusRequesters.getOrPut(entry.url) { FocusRequester() }
+                        // FocusRequester solo dentro remember: la riga lo tiene
+                        // per tutta la vita della voce, anche quando l'elenco
+                        // scorre e il composable viene ricomposto.
+                        val requester = remember(entry.url) {
+                            rowFocusRequesters.getOrPut(entry.url) { FocusRequester() }
+                        }
                         ArchiveRow(
                             entry = entry,
                             scale = scale,
