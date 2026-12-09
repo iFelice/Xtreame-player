@@ -17,9 +17,18 @@ import kotlinx.serialization.Serializable
  * @property logo `tvg-logo` dell'`#EXTINF`, `null` quando manca.
  * @property userAgent `#EXTVLCOPT:http-user-agent` della voce: molti server
  *   rispondono 403 senza l'User-Agent del browser, e le liste lo dichiarano
- *   proprio perché i player che li leggono (VLC, Kodi) lo mandino.
+ *   proprio perché i player che li leggono (VLC, Kodi) lo mandino. Vale **solo
+ *   per il video**.
  * @property referer `#EXTVLCOPT:http-referrer` (o `http-referer`) della voce:
- *   il Referer della pagina, richiesto da alcuni server per i film.
+ *   il Referer della pagina, richiesto da alcuni server per i film. Vale **solo
+ *   per il video**.
+ * @property logoUserAgent `#EXTVLCOPT:http-logo-user-agent` della voce:
+ *   l'User-Agent per la **sola copertina** (`tvg-logo`). Separato di proposito
+ *   da [userAgent]: i server di immagini filtrano per Referer e User-Agent in
+ *   modo indipendente da quello che serve al video, e le voci M3U hanno
+ *   direttive pensate per il player, non per le immagini.
+ * @property logoReferer `#EXTVLCOPT:http-logo-referrer` (o
+ *   `http-logo-referer`) della voce: il Referer per la sola copertina.
  * @property publishedAt `tvg-published` dell'`#EXTINF` in secondi epoch: la
  *   data di pubblicazione sul sito. È un'estensione concordata, non un
  *   attributo standard: `null` quando la lista non la dichiara. Vedi
@@ -38,22 +47,38 @@ data class M3uEntry(
     val logo: String? = null,
     val userAgent: String? = null,
     val referer: String? = null,
+    val logoUserAgent: String? = null,
+    val logoReferer: String? = null,
     val publishedAt: Long? = null,
     val addedAt: Long? = null,
 ) {
 
     /**
-     * Header HTTP che la lista chiede per questa voce: User-Agent e Referer,
-     * con i nomi canonici. Vuoto quando la voce non dichiara niente.
+     * Header HTTP che la lista chiede per **riprodurre** questa voce:
+     * User-Agent e Referer da `#EXTVLCOPT`, con i nomi canonici. Vuoto quando
+     * la voce non dichiara niente. Gli header delle copertine sono un'altra
+     * cosa: vedi [logoHeaders] e
+     * [it.felixvision.tv.data.images.ImageHeaders].
      */
     val requestHeaders: Map<String, String>
-        get() {
-            if (userAgent == null && referer == null) return emptyMap()
-            val headers = LinkedHashMap<String, String>(2)
-            userAgent?.let { headers["User-Agent"] = it }
-            referer?.let { headers["Referer"] = it }
-            return headers
-        }
+        get() = headersOf(userAgent, referer)
+
+    /**
+     * Header HTTP che la lista chiede per **scaricare la copertina** di questa
+     * voce (`tvg-logo`), da `#EXTVLCOPT:http-logo-*`. Vuoto quando la voce non
+     * ne dichiara: in quel caso la copertina si scarica come sempre. Non
+     * eredita mai [userAgent] e [referer] del video.
+     */
+    val logoHeaders: Map<String, String>
+        get() = headersOf(logoUserAgent, logoReferer)
+
+    private fun headersOf(agent: String?, from: String?): Map<String, String> {
+        if (agent == null && from == null) return emptyMap()
+        val headers = LinkedHashMap<String, String>(2)
+        agent?.let { headers["User-Agent"] = it }
+        from?.let { headers["Referer"] = it }
+        return headers
+    }
 }
 
 /**

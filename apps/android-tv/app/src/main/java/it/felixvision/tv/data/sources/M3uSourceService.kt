@@ -4,6 +4,7 @@ import it.felixvision.tv.core.Clock
 import it.felixvision.tv.core.SystemClock
 import it.felixvision.tv.data.catalog.Catalog
 import it.felixvision.tv.data.catalog.VodStream
+import it.felixvision.tv.data.images.ImageHeaders
 import it.felixvision.tv.data.m3u.M3uCache
 import it.felixvision.tv.data.m3u.M3uClient
 import it.felixvision.tv.data.m3u.M3uEntry
@@ -316,8 +317,18 @@ class M3uSourceService(
         _indexError.value = null
     }
 
+    /**
+     * Tiene la lista in memoria e ne registra gli header delle copertine.
+     *
+     * La registrazione avviene qui perché questo è l'unico punto da cui passano
+     * le liste, sia quelle appena scaricate sia quelle riprese dalla copia su
+     * disco: dopo, ogni schermata che disegna un `tvg-logo` trova gli header
+     * nel registro senza saperne niente (vedi
+     * [it.felixvision.tv.data.images.ImageHeaders]).
+     */
     private fun rememberLocked(playlist: M3uPlaylist) {
         playlists.value = playlists.value + (playlist.sourceId to playlist)
+        ImageHeaders.register(playlist.sourceId, M3uLibrary.logoHeaders(playlist.entries))
     }
 
     /** Scarica una voce e stabilisce se è una lista o un indice. */

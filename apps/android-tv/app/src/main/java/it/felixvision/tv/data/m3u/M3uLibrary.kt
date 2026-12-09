@@ -144,6 +144,32 @@ object M3uLibrary {
     }
 
     /**
+     * Header delle copertine dichiarati dalla lista, per indirizzo del
+     * `tvg-logo`: è quello che [it.felixvision.tv.data.images.ImageHeaders]
+     * registra e che il client delle immagini usa.
+     *
+     * Solo le voci con `#EXTVLCOPT:http-logo-referrer` (o
+     * `http-logo-user-agent`) compaiono; le altre non hanno una chiave qui e
+     * quindi la loro copertina si scarica come sempre. Gli header del video
+     * (`requestHeaders`) non c'entrano e non vengono mai usati.
+     *
+     * Se due voci dichiarano header diversi per lo stesso indirizzo vince
+     * l'ultima del file: è l'unico caso in cui la scelta è arbitraria, e non
+     * capita nelle liste reali.
+     */
+    fun logoHeaders(entries: List<M3uEntry>): Map<String, Map<String, String>> {
+        val result = LinkedHashMap<String, Map<String, String>>()
+        for (entry in entries) {
+            val logo = entry.logo?.trim().orEmpty()
+            if (logo.isEmpty()) continue
+            val headers = entry.logoHeaders
+            if (headers.isEmpty()) continue
+            result[logo] = headers
+        }
+        return result
+    }
+
+    /**
      * Voci della categoria [categoryId] nell'ordine del file, come le vede il
      * player: identificativo aggregato e indirizzo diretto di ciascuna voce.
      */

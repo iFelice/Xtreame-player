@@ -49,8 +49,21 @@ sealed interface M3uParseResult {
  * ```
  * Sono le direttive con cui VLC e Kodi mandano gli header che il server
  * pretende; senza, quelle voci rispondono 403 anche con l'indirizzo giusto. Le
- * altre `#EXTVLCOPT` restano ignorate. Gli indirizzi relativi (`/film.mp4`,
- * `film.mp4`, `file://…`) vengono scartati: si accettano solo `http` e `https`.
+ * altre `#EXTVLCOPT` restano ignorate.
+ *
+ * **Copertine**: `http-logo-user-agent` e `http-logo-referrer` (o
+ * `http-logo-referer`) sono header separati, usati solo per scaricare il
+ * `tvg-logo` di quella voce, mai per il video:
+ * ```
+ * #EXTINF:-1 tvg-logo="https://cdn.esempio/cover.jpg",Film
+ * #EXTVLCOPT:http-referrer=https://sito.esempio/video/809445/
+ * #EXTVLCOPT:http-logo-referrer=https://www.sito.esempio/
+ * #EXTVLCOPT:http-logo-user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) …
+ * https://sito.esempio/809445.mp4
+ * ```
+ * Una voce senza `http-logo-*` non riceve nessun header sulla copertina:
+ * nemmeno quelli del video. Gli indirizzi relativi (`/film.mp4`, `film.mp4`,
+ * `file://…`) vengono scartati: si accettano solo `http` e `https`.
  *
  * Titolo di una voce: il testo dopo la virgola dell'`#EXTINF`; se manca, il
  * `tvg-name`; se manca anche quello, `Video N` con `N` posizione della voce
@@ -87,6 +100,20 @@ object M3uParser {
     private const val OPT_REFERRER = "http-referrer"
     private const val OPT_REFERER = "http-referer"
 
+    /**
+     * Direttive `#EXTVLCOPT` per la **sola copertina** (`tvg-logo`).
+     *
+     * Non sono direttive VLC: VLC non scarica le copertine e quindi non ha un
+     * nome per questo. Sono un'estensione dichiarata da questa app (vedi il
+     * README), pensata per i server di immagini che filtrano per Referer e
+     * User-Agent. Restano `#EXTVLCOPT` per non introdurre un prefisso nuovo e
+     * perché gli altri player le ignorano come tutte le direttive che non
+     * conoscono.
+     */
+    private const val OPT_LOGO_USER_AGENT = "http-logo-user-agent"
+    private const val OPT_LOGO_REFERRER = "http-logo-referrer"
+    private const val OPT_LOGO_REFERER = "http-logo-referer"
+
     /** Nome dato a una voce rimasta senza titolo (nessun `tvg-name`). */
     const val UNTITLED = "Senza titolo"
 
@@ -118,6 +145,8 @@ object M3uParser {
         var pending: M3uEntry? = null
         var pendingUserAgent: String? = null
         var pendingReferer: String? = null
+        var pendingLogoUserAgent: String? = null
+        var pendingLogoReferer: String? = null
         var sawExtInf = false
 
         for (rawLine in normalized.lineSequence()) {
@@ -130,6 +159,8 @@ object M3uParser {
                 when (option.key) {
                     OPT_USER_AGENT -> pendingUserAgent = option.value
                     OPT_REFERRER, OPT_REFERER -> pendingReferer = option.value
+                    OPT_LOGO_USER_AGENT -> pendingLogoUserAgent = option.value
+                    OPT_LOGO_REFERRER, OPT_LOGO_REFERER -> pendingLogoReferer = option.value
                     else -> Unit // altre direttive: ignorate
                 }
                 continue
@@ -148,6 +179,8 @@ object M3uParser {
                 pending = null
                 pendingUserAgent = null
                 pendingReferer = null
+                pendingLogoUserAgent = null
+                pendingLogoReferer = null
                 continue
             }
             val base = pending ?: M3uEntry()
@@ -160,9 +193,13 @@ object M3uParser {
                     .ifBlank { videoTitle(position) },
                 userAgent = base.userAgent ?: pendingUserAgent,
                 referer = base.referer ?: pendingReferer,
+                logoUserAgent = base.logoUserAgent ?: pendingLogoUserAgent,
+                logoReferer = base.logoReferer ?: pendingLogoReferer,
             )
             pendingUserAgent = null
             pendingReferer = null
+            pendingLogoUserAgent = null
+            pendingLogoReferer = null
         }
 
         if (!sawExtInf || entries.isEmpty()) {
