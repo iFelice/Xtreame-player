@@ -310,13 +310,14 @@ class M3uSourceService(
         // sospetto (e quindi nessuna rimozione viene dedotta da quella voce)
         // finché l'utente non conferma l'anteprima.
         val suspicious = shrinkCandidates
+        // La diagnosi si aggiunge alla risposta, non la cancella: la voce ha
+        // risposto (`answered` resta vero) e la sua risposta resta quella letta.
+        // Non serve più marcare la voce come "non risolta", perché togliere una
+        // lista conosciuta richiede comunque la conferma dell'utente; un contenuto
+        // troncato, invece, resta escluso dalle letture pulite dal suo `warning`.
         val resolutions = raw.map { resolution ->
-            if (resolution.entry in suspicious) {
-                resolution.copy(
-                    error = resolution.error ?: M3uIndexIntegrity.SHRUNK_MESSAGE,
-                    answered = false,
-                    warning = resolution.warning ?: M3uIndexIntegrity.SHRUNK_MESSAGE,
-                )
+            if (resolution.entry in suspicious && resolution.error == null) {
+                resolution.copy(error = M3uIndexIntegrity.SHRUNK_MESSAGE)
             } else {
                 resolution
             }
@@ -324,7 +325,9 @@ class M3uSourceService(
         // Errore dell'indice: la frase dice **quale** dei tre casi è — rete,
         // contenuto non valido, risposta incompleta — perché l'utente deve poter
         // distinguerli senza aprire il Log.
-        _indexError.value = resolutions.mapNotNull { it.error }.firstOrNull()?.let { message ->
+        // Anche un avviso (indice troncato) è una diagnosi da mostrare: è il
+        // motivo per cui una risposta non conta come lettura pulita.
+        _indexError.value = resolutions.mapNotNull { it.error ?: it.warning }.firstOrNull()?.let { message ->
             when {
                 message == M3uIndexIntegrity.SHRUNK_MESSAGE -> message
                 message.contains("non contiene indirizzi") -> message

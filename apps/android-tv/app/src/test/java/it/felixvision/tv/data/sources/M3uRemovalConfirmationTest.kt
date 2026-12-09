@@ -145,7 +145,10 @@ class M3uRemovalConfirmationTest {
         service.prepare(forceRefresh = true)
         service.prepare(forceRefresh = true)
 
-        assertNull("niente da confermare", service.pendingRemoval.value)
+        assertNull(
+            "niente da confermare (errore indice: ${service.indexError.value})",
+            service.pendingRemoval.value,
+        )
         assertEquals("le liste di ieri restano", listOf(uno, due), registry.playlists())
         assertNotNull("e l'errore dell'indice lo dice", service.indexError.value)
     }
@@ -203,7 +206,7 @@ class M3uRemovalConfirmationTest {
         service.prepare(forceRefresh = true)
 
         val pending = service.pendingRemoval.value
-        assertNotNull(pending)
+        assertNotNull("la proposta c'è (errore indice: ${service.indexError.value})", pending)
         assertEquals(setOf(uno, due), pending!!.removed.toSet())
         assertTrue("l'avviso dice che l'indice è corto", pending.suspect)
         assertEquals("niente esce prima della conferma", listOf(uno, due), registry.playlists())

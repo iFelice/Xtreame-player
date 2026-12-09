@@ -10,6 +10,7 @@ import it.felixvision.tv.data.m3u.M3uIndexCache
 import it.felixvision.tv.data.m3u.M3uNoveltyStore
 import it.felixvision.tv.data.m3u.M3uParseResult
 import it.felixvision.tv.data.m3u.M3uParser
+import it.felixvision.tv.data.m3u.M3uRemovalStore
 import it.felixvision.tv.data.m3u.M3uPlaylist
 import it.felixvision.tv.data.store.CredentialCipher
 import it.felixvision.tv.data.store.SecurePreferences
@@ -119,6 +120,7 @@ class M3uColdStartSourcesTest {
         indexCache = M3uIndexCache(cacheDir = directory),
         registry = registry,
         directListStore = M3uDirectListStore(cacheDir = directory),
+        removalStore = M3uRemovalStore(dir = directory),
         noveltyStore = M3uNoveltyStore(dir = directory),
         scope = scope,
         io = Dispatchers.Unconfined,
