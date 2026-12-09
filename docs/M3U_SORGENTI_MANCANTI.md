@@ -385,11 +385,13 @@ M3U.
    invece la vedeva perché passa da `errorRows()` → `M3uIssueCollector`.
 2. *Una lettura non pulita ricostruiva la proposta dai dati noti.*
    Con l'indice irraggiungibile, `prepare()` ricade su
-   «proposta salvata, meno quelle tornate nei dati noti» e le ricalcolava
-   un'impronta dagli **elenchi noti**: non l'indice letto. La proposta restava
-   (giusto: una rete caduta non smentisce niente) ma la conferma, legata
-   all'impronta dell'anteprima vista, sarebbe stata rifiutata con un generico
-   «l'indice è cambiato».
+   «proposta salvata, meno quelle tornate nei dati noti». Se l'elenco che ne
+   esce è **diverso** da quello della proposta salvata, la proposta è nuova e
+   viene calcolata sugli **elenchi noti**: non su un indice letto adesso. La
+   proposta va mostrata (le liste restano attive) ma non c'è un contenuto
+   esaminato a cui legare un OK: confermarla sarebbe un OK su qualcosa che
+   l'utente non ha visto, e rifiutarla con il generico «l'indice è cambiato»
+   sarebbe solo confuso.
 
 **Correzione (solo UI/stato, nessuna modifica alla regola di rimozione).**
 
@@ -397,24 +399,33 @@ M3U.
   proposta aggiorna la riga del pannello, con un controllo che evita di ricomporre
   la pagina quando non cambia niente;
 - `onSettingsVisible()` rilegge la proposta e le sorgenti (non solo il Log);
-- campo `unverified` in `M3uRemovalRules.Pending`, persistito: la proposta nata
-  (o rimasta) senza lettura pulita si mostra come **segnalazione**, con la
-  conferma **spenta** e un secondo pulsante che si chiama «Togli la segnalazione»;
+- campo `unverified` in `M3uRemovalRules.Pending`, persistito: la proposta
+  ricostruita dagli elenchi noti (`false` in ogni altro caso) si mostra come
+  **segnalazione**, con la conferma **spenta** e un secondo pulsante che si
+  chiama «Togli la segnalazione»;
 - `M3uRemovalRules.keep(...)`: una rete caduta **non** trasforma una proposta già
-  verificata in segnalazione, e non ne cambia impronta né data;
+  verificata e non cambiata in segnalazione, e non ne cambia impronta né data;
+  una prima lettura pulita produce sempre una proposta confermabile (il difetto
+  opposto, scoperto dai test: la proposta nasceva `unverified` e non si poteva
+  confermare niente);
+- `prepare()` pubblica la proposta solo **dopo** averla salvata: l'esito si legge
+  dal salvataggio, così un file non scritto non lascia in memoria una conferma
+  che al prossimo avvio non esisterebbe;
 - `confirmRemoval` rifiuta una proposta non verificata (`Stale`) e la UI spiega
   perché con un messaggio che non promette una nuova proposta inesistente;
 - l'esito rifiutato resta a schermo anche se nel frattempo la proposta cambia;
 - riga del Log dedicata (`unverifiedMessage`) per la segnalazione.
 
 **Test aggiunti:** `una proposta non verificabile non si può confermare`,
-`una rete caduta non trasforma una domanda in segnalazione`, `una proposta nata
-senza lettura pulita resta una segnalazione`, `la riga del Log di una segnalazione
-non promette una conferma` (regole); `un indice irraggiungibile non fabbrica una
-proposta verificabile`, `la riga del Log dice che la verifica non è disponibile`,
-`una lista trovata solo nella copia dell'indice non diventa una proposta`
-(servizio); `una proposta non verificabile si vede ma non si conferma`, `una
-conferma rifiutata resta spiegata a schermo` (pagina).
+`una rete caduta non trasforma una domanda in segnalazione`, `una prima lettura
+pulita produce una domanda, non una segnalazione`, `una proposta nata senza
+lettura pulita resta una segnalazione`, `la riga del Log di una segnalazione non
+promette una conferma` (regole); `un indice irraggiungibile non fabbrica una
+conferma nuova`, `un errore di rete non cancella la proposta nè la sua verifica`,
+`la riga del Log della proposta esaminata chiede la verifica e non mostra
+indirizzi`, `un indice svuotato chiede conferma…` con l'asserzione che sia una
+domanda (servizio); `una proposta non verificabile si vede ma non si conferma`,
+`una conferma rifiutata resta spiegata a schermo` (pagina).
 
 ### 6.4 C4 — non toccare Xtream
 

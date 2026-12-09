@@ -574,12 +574,14 @@ rifiutata senza dirlo. Le due cose sono state separate:
 
 | Situazione | Cosa si vede | Cosa si può fare |
 |---|---|---|
-| proposta **verificata** (ultima lettura pulita) | «Liste sparite dall'indice: verifica richiesta», data della verifica | *Conferma la rimozione* / *Annulla la verifica* |
-| proposta **non verificata** (ultima lettura non riuscita) | «Liste sparite dall'indice», ma dice che l'ultima lettura non è andata a buon fine | conferma **spenta**; *Togli la segnalazione* |
+| proposta **verificata** (calcolata su un indice letto) | «Liste sparite dall'indice: verifica richiesta», data della verifica | *Conferma la rimozione* / *Annulla la verifica* |
+| proposta **non verificata** (ricalcolata sugli elenchi noti perché l'ultima lettura non è andata a buon fine) | «Liste sparite dall'indice», ma dice che la verifica non è disponibile | conferma **spenta**; *Togli la segnalazione* |
 
-Con la correzione, il caso osservato deve mostrare il riquadro **non
-verificato** (perché c'è stato l'errore di rete) e il Log deve dire «la verifica
-non è disponibile adesso» al posto di «verifica richiesta».
+Con la correzione, il caso osservato (proposta nata da una lettura pulita, poi
+un errore di rete) deve mostrare il riquadro **verificato** con la data, e il Log
+deve continuare a dire «verifica richiesta»: l'errore di rete non deve togliere
+all'utente una verifica che ha già fatto. Il caso «non verificata» resta per la
+proposta che l'app deve ricostruire senza aver letto niente.
 
 ## 8. Cosa non si fa
 

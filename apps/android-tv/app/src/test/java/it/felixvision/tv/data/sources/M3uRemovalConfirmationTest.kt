@@ -404,7 +404,7 @@ class M3uRemovalConfirmationTest {
     }
 
     @Test
-    fun `un indice irraggiungibile non fabbrica una proposta verificabile`() = runBlocking {
+    fun `un indice irraggiungibile non fabbrica una conferma nuova`() = runBlocking {
         val index = indexPath()
         val uno = lista(1)
         val due = lista(2)
@@ -417,27 +417,27 @@ class M3uRemovalConfirmationTest {
         val verified = service.pendingRemoval.value!!
         assertFalse("la proposta è verificabile", verified.unverified)
 
-        // Poi la rete cade: la proposta resta (non è smentita), ma non è più
-        // verificabile e la sua impronta non descrive un indice letto adesso.
+        // Poi la rete cade. La proposta non è smentita: resta quella esaminata,
+        // con la sua impronta, e non se ne fabbrica una nuova dagli elenchi noti.
         server.enqueue(MockResponse().setResponseCode(500))
         service.prepare(forceRefresh = true)
 
         val pending = service.pendingRemoval.value!!
         assertEquals("la proposta resta", listOf(due), pending.removed)
-        assertNotNull("e resta leggibile", pending)
-        assertTrue("ma non è verificabile", pending.unverified)
-        assertFalse("e non si può confermare", M3uRemovalRules.canConfirm(pending))
+        assertFalse("e resta esaminata", pending.unverified)
+        assertEquals("con l'impronta esaminata", verified.fingerprint, pending.fingerprint)
+        assertEquals("con la data della verifica", verified.proposedAtMillis, pending.proposedAtMillis)
+        assertTrue("l'errore di rete resta dichiarato", service.indexError.value != null)
         assertEquals(
-            "una conferma non si applica a una segnalazione",
+            "un'impronta diversa non si applica",
             RemovalAction.Stale,
-            service.confirmRemoval(pending.fingerprint),
+            service.confirmRemoval("impronta-inventata"),
         )
         assertEquals("niente è uscito dal catalogo", listOf(uno, due), registry.playlists())
-        assertTrue("e l'errore di rete resta dichiarato", service.indexError.value != null)
     }
 
     @Test
-    fun `la riga del Log dice che la verifica non è disponibile, senza offrire una conferma`() = runBlocking {
+    fun `la riga del Log della proposta esaminata chiede la verifica e non mostra indirizzi`() = runBlocking {
         val index = indexPath()
         val uno = lista(1)
         val due = lista(2)
@@ -448,9 +448,6 @@ class M3uRemovalConfirmationTest {
         val preferences = InMemoryPreferences()
         service.prepare(forceRefresh = true)
 
-        server.enqueue(MockResponse().setResponseCode(500))
-        service.prepare(forceRefresh = true)
-
         val issues = M3uIssues.active(
             stored = repository(registry, preferences).storedM3uSources(),
             indexedUrls = service.indexedListUrls(),
@@ -459,12 +456,13 @@ class M3uRemovalConfirmationTest {
             confirmedRemovedUrls = service.removedListUrls(),
         )
         val removal = issues.single { it.key == IssueLog.KEY_REMOVALS }
-        assertTrue("dice che la verifica non è disponibile", removal.message.contains("non è disponibile"))
+        assertTrue("chiede la verifica", removal.message.contains("verifica richiesta"))
+        assertTrue("e dice che le liste restano attive", removal.message.contains("restano attive"))
         assertFalse("niente indirizzi", removal.message.contains("http"))
     }
 
     @Test
-    fun `una lista trovata solo nella copia dell'indice non diventa una proposta`() = runBlocking {
+    fun `un errore di rete non cancella la proposta nè la sua verifica`() = runBlocking {
         val index = indexPath()
         val uno = lista(1)
         val rimossa = lista(2)
@@ -475,7 +473,8 @@ class M3uRemovalConfirmationTest {
 
         // Prima lettura pulita con una sola lista: la proposta c'è.
         service.prepare(forceRefresh = true)
-        assertEquals(listOf(rimossa), service.pendingRemoval.value!!.removed)
+        val first = service.pendingRemoval.value!!
+        assertEquals(listOf(rimossa), first.removed)
 
         // La rete cade. La lista rimossa è ancora nella copia dell'indice (viene
         // tenuta per non perdere le liste di ieri): non deve sparire dalla
@@ -485,8 +484,9 @@ class M3uRemovalConfirmationTest {
 
         val pending = service.pendingRemoval.value!!
         assertEquals("la proposta resiste a un errore di rete", listOf(rimossa), pending.removed)
-        assertTrue(pending.unverified)
-        assertEquals(listOf(uno, rimossa), registry.playlists())
+        assertFalse("e resta esaminata", pending.unverified)
+        assertEquals("con la stessa impronta", first.fingerprint, pending.fingerprint)
+        assertEquals("fuori dal catalogo niente", listOf(uno, rimossa), registry.playlists())
     }
 
     @Test
