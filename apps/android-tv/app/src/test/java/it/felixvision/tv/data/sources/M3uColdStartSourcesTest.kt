@@ -367,7 +367,7 @@ class M3uColdStartSourcesTest {
     }
 
     @Test
-    fun `un indice svuotato per scelta viene accettato alla seconda lettura`() = runBlocking {
+    fun `un indice svuotato per scelta non svuota niente senza una conferma (C3)`() = runBlocking {
         val index = indexPath()
         val url = listUrl()
         val other = "http://server.esempio:8080/altra.m3u8"
@@ -386,9 +386,23 @@ class M3uColdStartSourcesTest {
 
         service.prepare(forceRefresh = true)
         assertEquals("prima lettura vuota: le liste di ieri restano", 2, registry.playlists().size)
+        assertEquals(
+            "e la rimozione è proposta, non applicata",
+            setOf(url, other),
+            service.pendingRemoval.value!!.removed.toSet(),
+        )
 
+        // Una seconda lettura identica non è una conferma: dimostra che la
+        // risposta si ripete, non che sia completa.
         service.prepare(forceRefresh = true)
-        assertTrue("alla conferma l'elenco vuoto è la verità", registry.playlists().isEmpty())
+        assertEquals("dopo due letture uguali le liste restano", 2, registry.playlists().size)
+        assertNotNull("la proposta è ancora lì", service.pendingRemoval.value)
+
+        // Solo l'OK esplicito sull'anteprima le toglie dal catalogo.
+        val action = service.confirmRemoval(service.pendingRemoval.value!!.fingerprint)
+        assertTrue(action is RemovalAction.Applied)
+        assertTrue("confermato: l'elenco vuoto è la verità", registry.playlists().isEmpty())
+        assertEquals("e le due liste restano fra le righe, fuori indice", 2, service.removedListUrls().size)
     }
 
     @Test

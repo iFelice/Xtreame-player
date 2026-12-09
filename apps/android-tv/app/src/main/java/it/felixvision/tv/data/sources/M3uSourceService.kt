@@ -351,7 +351,13 @@ class M3uSourceService(
             // deduce nessuna rimozione.
             resolutions.all { it.warning == null }
         val current = LinkedHashSet<String>()
-        for (resolution in resolutions) current += resolution.playlists
+        for (resolution in resolutions) {
+            // Un indice svuotato per scelta non "contiene ancora" le liste di
+            // prima: la risposta è zero. Le liste restano visibili perché sono
+            // in attesa di conferma, non perché l'indice le elenchi.
+            if (resolution.emptyAnswer) continue
+            current += resolution.playlists
+        }
         val confirmed = registry.confirmedRemovedLists()
         val known = LinkedHashSet<String>()
         known += registry.playlists()
@@ -386,7 +392,14 @@ class M3uSourceService(
                     ?.proposedAtMillis
                     ?: clock.nowMillis(),
                 fingerprint = M3uRemovalRules.fingerprint(current + removal),
-                suspect = suspicious.isNotEmpty(),
+                // Avviso "indice corto": la stessa diagnosi di [M3uIndexIntegrity]
+                // applicata all'elenco complessivo, così anche un indice svuotato
+                // per intero lo dice a chi deve confermare.
+                suspect = M3uIndexIntegrity.shrunk(
+                    previous = known.toList(),
+                    current = current.toList(),
+                    answered = true,
+                ),
             )
         }
         // Liste confermate che l'indice contiene di nuovo: rientrano nel
@@ -955,6 +968,7 @@ class M3uSourceService(
                             // un file troncato o un indice troppo grande non
                             // sono "vuoto per scelta": resta l'ultima copia.
                             answered = index.reason.isDeliberatelyEmpty,
+                            emptyAnswer = index.reason.isDeliberatelyEmpty,
                         )
                     }
                 }
@@ -1005,6 +1019,12 @@ class M3uSourceService(
         val directList: Boolean = false,
         /** Avviso non bloccante (per esempio un indice troncato). */
         val warning: String? = null,
+        /**
+         * La voce ha risposto con un indice **volutamente vuoto**: le liste di
+         * prima restano nel registro finché non si conferma, ma non contano come
+         * "ancora presenti nell'indice" quando si calcolano le rimozioni.
+         */
+        val emptyAnswer: Boolean = false,
     )
 
     /**

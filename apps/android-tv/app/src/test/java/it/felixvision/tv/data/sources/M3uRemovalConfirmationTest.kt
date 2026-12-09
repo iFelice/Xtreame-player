@@ -136,7 +136,7 @@ class M3uRemovalConfirmationTest {
         repeat(2) {
             server.enqueue(
                 MockResponse().setResponseCode(200)
-                    .setBody("$uno\n${base()}/lista"),
+                    .setBody("$uno\nsegu"),
             )
         }
         val registry = M3uUrlRegistry(listOf(index))
@@ -176,7 +176,16 @@ class M3uRemovalConfirmationTest {
         assertEquals(listOf(uno), registry.playlists())
         val sources = repository(registry, preferences)
         assertEquals("fuori dal catalogo", listOf(uno), sources.enabledSources().map { it.m3uUrl })
-        assertEquals("ma la riga resta", 2, sources.sources().count { it.type == SourceType.M3U })
+        assertEquals(
+            "ma la riga resta",
+            2,
+            sources.storedM3uSources().count { it.type == SourceType.M3U },
+        )
+        assertEquals(
+            "e si sa che è fuori indice",
+            listOf(Sources.m3uId(due)),
+            sources.storedM3uSources().filter { it.m3uRemoved }.map { it.id },
+        )
         assertEquals(listOf("lista2"), service.removedNames())
         assertNull(service.pendingRemoval.value)
     }
@@ -300,7 +309,11 @@ class M3uRemovalConfirmationTest {
         val id = Sources.m3uId(due)
         repository.setEnabled(id, false)
         service.confirmRemoval(service.pendingRemoval.value!!.fingerprint)
-        assertEquals("spenta e fuori indice", 2, repository.sources().count { it.type == SourceType.M3U })
+        assertEquals(
+            "spenta e fuori indice",
+            2,
+            repository.storedM3uSources().count { it.type == SourceType.M3U },
+        )
         assertTrue(repository.enabledSources().none { it.m3uUrl == due })
 
         // La lista torna nell'indice: rientra nel catalogo **spenta**.
@@ -369,7 +382,7 @@ class M3uRemovalConfirmationTest {
 
         // Riavvio: registro in memoria vuoto. La conferma è su disco e vale
         // ancora, anche se l'indice risponde di nuovo con la sola lista uno.
-        assertEquals(uno, first.removedListUrls().single())
+        assertEquals("la conferma riguarda la lista sparita", due, first.removedListUrls().single())
         server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
         val registry = M3uUrlRegistry(listOf(index))
         val service = service(registry)
