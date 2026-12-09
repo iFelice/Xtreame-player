@@ -166,19 +166,23 @@ object M3uRemovalRules {
         proposedAtMillis: Long,
         fingerprint: String,
         suspect: Boolean,
+        verifiedNow: Boolean,
     ): Pending {
-        val unverified = previous?.unverified ?: true
+        // Una lettura pulita adesso rende verificabile la proposta, anche se
+        // quella di prima non lo era. Una lettura non pulita non declassa una
+        // proposta già verificata (una rete caduta non è una smentita).
+        val unverified = if (verifiedNow) false else (previous?.unverified ?: true)
+        val sameAsBefore = previous != null && previous.removed == removed
         return Pending(
             removed = removed,
-            proposedAtMillis = priorMoment(previous, removed, proposedAtMillis),
-            fingerprint = if (unverified) fingerprint else previous!!.fingerprint,
-            suspect = if (unverified) suspect else previous!!.suspect,
+            proposedAtMillis = if (sameAsBefore) previous.proposedAtMillis else proposedAtMillis,
+            // L'impronta e l'avviso "indice corto" restano quelli esaminati
+            // finché la proposta non cambia contenuto.
+            fingerprint = if (sameAsBefore && !unverified) previous.fingerprint else fingerprint,
+            suspect = if (sameAsBefore && !unverified) previous.suspect else suspect,
             unverified = unverified,
         )
     }
-
-    private fun priorMoment(previous: Pending?, removed: List<String>, fallback: Long): Long =
-        previous?.takeIf { it.removed == removed }?.proposedAtMillis ?: fallback
 
     /**
      * Avviso per la proposta nata da una risposta sospetta: l'indice letto è

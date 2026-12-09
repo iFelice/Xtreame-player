@@ -407,6 +407,8 @@ class M3uSourceService(
                     current = current.toList(),
                     answered = true,
                 ),
+                // Solo una lettura pulita produce una verifica confermabile.
+                verifiedNow = cleanRead,
             )
         }
         // Liste confermate che l'indice contiene di nuovo: rientrano nel

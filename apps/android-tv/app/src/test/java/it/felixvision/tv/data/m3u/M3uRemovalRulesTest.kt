@@ -205,6 +205,7 @@ class M3uRemovalRulesTest {
             proposedAtMillis = 5_000L,
             fingerprint = "impronta-dei-dati-noti",
             suspect = false,
+            verifiedNow = false,
         )
         assertFalse(afterNetworkError.unverified)
         assertEquals("impronta-esaminata", afterNetworkError.fingerprint)
@@ -220,15 +221,21 @@ class M3uRemovalRulesTest {
             proposedAtMillis = 2_000L,
             fingerprint = "impronta-dei-dati-noti",
             suspect = false,
+            verifiedNow = false,
         )
         assertTrue(bornUnverified.unverified)
         assertFalse(M3uRemovalRules.canConfirm(bornUnverified))
-        // E anche una lettura pulita successiva la aggiorna: diventa confermabile.
-        val later = M3uRemovalRules.Pending(
+        // Una lettura pulita successiva la promuove: diventa confermabile.
+        val later = M3uRemovalRules.keep(
+            previous = bornUnverified,
             removed = listOf(lista2),
             proposedAtMillis = 3_000L,
             fingerprint = "impronta-letta",
+            suspect = false,
+            verifiedNow = true,
         )
+        assertFalse("adesso è una domanda", later.unverified)
+        assertEquals("impronta-letta", later.fingerprint)
         assertTrue(M3uRemovalRules.canConfirm(later))
     }
 
@@ -239,6 +246,24 @@ class M3uRemovalRulesTest {
         assertTrue(message.contains("non è disponibile"))
         assertTrue("dice che restano attive", message.contains("restano attive"))
         assertFalse("niente indirizzi", message.contains("http"))
+    }
+
+    @Test
+    fun `una prima lettura pulita produce una domanda, non una segnalazione`() {
+        // Il caso che la prova sull'emulatore ha reso evidente: senza proposta
+        // precedente, una lettura pulita deve nascere confermabile.
+        val first = M3uRemovalRules.keep(
+            previous = null,
+            removed = listOf(lista2),
+            proposedAtMillis = 1_000L,
+            fingerprint = "impronta-letta",
+            suspect = false,
+            verifiedNow = true,
+        )
+        assertFalse(first.unverified)
+        assertEquals("impronta-letta", first.fingerprint)
+        assertTrue(M3uRemovalRules.canConfirm(first))
+        assertTrue(M3uRemovalRules.confirmable(first, "impronta-letta"))
     }
 
     @Test

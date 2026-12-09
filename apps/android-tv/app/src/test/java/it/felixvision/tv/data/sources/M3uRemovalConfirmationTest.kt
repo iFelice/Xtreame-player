@@ -209,6 +209,11 @@ class M3uRemovalConfirmationTest {
         assertNotNull("la proposta c'è (errore indice: ${service.indexError.value})", pending)
         assertEquals(setOf(uno, due), pending!!.removed.toSet())
         assertTrue("l'avviso dice che l'indice è corto", pending.suspect)
+        assertFalse(
+            "l'indice ha risposto (vuoto per scelta): è una domanda, non una segnalazione",
+            pending.unverified,
+        )
+        assertTrue("quindi si può confermare", M3uRemovalRules.canConfirm(pending))
         assertEquals("niente esce prima della conferma", listOf(uno, due), registry.playlists())
 
         // Annullando non cambia niente e la proposta non resta in attesa.
