@@ -70,19 +70,42 @@ di novità.
 ### 3.4 Storico
 - Una voce conosciuta che scompare e ritorna **non** torna nuova, indipendentemente
   da quanto tempo è passata: nessuna finestra di 30 giorni.
-- Lo storico non viene potato automaticamente per anzianità (una rimozione per
-  tempo riporterebbe come nuove voci conosciute). Servono invece: un tetto
-  esplicito di voci per lista, con avviso nella pagina Liste M3U e potatura
-  **solo** delle voci non più presenti da più letture consecutive, e un
-  comportamento dichiarato per il file di storico corrotto (si riparte da una
-  baseline, senza segnare nulla come nuovo).
+- Lo storico **non viene potato automaticamente per anzianità**: una rimozione per
+  tempo riporterebbe come nuove voci conosciute. Al tetto di
+  `M3uNoveltyRules.MAX_TRACKED_ENTRIES` (20 000 voci per lista) **non si scrive**:
+  resta lo stato precedente e la lista mostra il problema nel Log.
+- La prima lettura crea la baseline solo con almeno **3** voci. Con 1-2 voci o
+  lista vuota serve una conferma esplicita e nel frattempo non si scrive nulla.
+- Una riduzione **sotto la metà** delle voci note è sospetta: niente aggiornamento
+  automatico, si chiede conferma. La conferma vale **solo** per il contenuto
+  esaminato (impronta SHA-256 degli identificativi): se la lista cambia nel
+  frattempo, la verifica va ripetuta.
+- Riduzione confermata: le voci note mantengono identità e date; le voci **mai
+  viste** entrano in Novità con la data della lettura confermata. La conferma
+  dice "la riduzione è voluta", non "tutto dentro è vecchio".
+- Primo caricamento fallito, vuoto o parziale: nessuna baseline, nessun storico
+  scritto. Un caricamento troncato senza errore è l'unico caso non rilevabile:
+  la lettura dopo entra nella regola della metà.
+- File dello storico illeggibile: rinominato in `<nome>.corrotto` e **mai**
+  sovrascritto; lo storico riparte dalla conferma del primo caricamento.
 
-### 3.5 Duplicati con lo stesso `tvg-id`
+### 3.5 Orologio della TV
+- Se l'ora è **indietro** di oltre 60 s rispetto all'ultimo salvataggio dello
+  storico, non si scrive e la lista viene segnalata.
+- Il **riallineamento** non cancella nulla e non tocca le date precedenti: mostra
+  prima quante voci nuove entrerebbero, registra quelle mai viste con la data del
+  riallineamento e segnala le date salvate che, con l'ora corretta, risultano nel
+  futuro.
+- Con la TV indietro le date dichiarate oltre 30 giorni vengono ignorate e
+  l'ordinamento di categoria ripiega sull'ordine del file. **Nessuna falsa
+  novità**: l'idoneità è insiemistica, non temporale.
+
+### 3.6 Duplicati con lo stesso `tvg-id`
 I suffissi `-2`, `-3`… dipendono dall'ordine del file: dopo un riordino possono
 scambiarsi, e con loro le date. È un limite accettato e documentato; l'unica
 difesa è scrivere `tvg-id` distinti.
 
-### 3.6 UI
+### 3.7 UI
 - In **Film**, Novità mostra le novità della sorgente selezionata; con "Liste
   M3U" aggrega tutte le liste abilitate. La modifica dell'ordinamento resta
   confinata a `FilmSection`, senza toccare il comportamento di Xtream.
@@ -92,33 +115,32 @@ difesa è scrivere `tvg-id` distinti.
 
 ## 4. Piano a passi
 
-1. **Fatto in questo passo**: `M3uDates` (parse e regole delle date), due campi
-   su `M3uEntry`, lettura nel parser, test puri, documentazione. Nessun
-   cambiamento di UI, playlist, TestScript o comportamento Xtream.
-2. Storico delle date (`M3uNoveltyStore`): DataStore per lista, baseline solo
-   dopo lettura completa, primo avvistamento, tetto e gestione del file
-   corrotto. Test puri.
-3. Catalogo: `VodStream.added` dalle date, chiave di riconoscimento invariata.
-4. Dati per Novità: elenco dei recenti M3U accanto a quello Xtream, filtro dei
-   contenuti protetti, tetto per lista.
-5. UI: categoria Novità in Film per la sorgente scelta, riga separata in Home,
-   etichette.
-6. Ordinamento delle categorie M3U con le date (solo `FilmSection`).
+1. **Fatto**: `M3uDates` (lettura e regole delle date), due campi su `M3uEntry`,
+   lettura nel parser, documentazione. Nessun cambiamento visibile.
+2. **Fatto**: storico (`M3uNoveltyRules` + `M3uNoveltyStore`): baseline solo dopo
+   una lettura completa, conferme legate al contenuto, orologio, file corrotto,
+   tetto senza potatura. Non è ancora chiamato da nessuna schermata.
+3. Catalogo: `VodStream.added` dalle date.
+4. Dati per Novità: elenco dei recenti M3U accanto a quello Xtream (massimo 120
+   in Film, 60 in Home, ordinati per primo inserimento/avvistamento, **senza**
+   quota per singola lista), filtro dei contenuti protetti.
+5. UI: categoria Novità in Film per la sorgente scelta (quando sono le liste M3U,
+   tutte le loro categorie e liste), riga separata in Home.
+6. Ordinamento delle categorie M3U con le date, confinato a `FilmSection`.
 
 ## 5. Decisioni ancora aperte
 
 - **Backup**: le date e lo storico entrano nel backup (`.fvpbackup`) o restano
-  locali come le altre cache delle liste? Oggi nessun dato delle liste è nel
-  backup. Se restano locali, una reinstallazione ricrea la baseline e non
-  mostra nulla come nuovo: è coerente, ma va scritto.
-- **Limiti della lista Novità**: tetto totale (oggi 120 in Film, 60 in Home) e
-  tetto per singola lista (proposta 40 per lista, 120 totali). Da decidere
-  anche cosa succede quando una lista produce più novità del tetto.
-- **Tetto dello storico**: quante voci per lista prima di avvisare (proposta
-  20 000) e quando potare le voci non più presenti (proposta: assenti da 10
-  letture consecutive, con la voce che resta nota).
-- **Lista vuota sospetta**: soglia oltre la quale una lettura è considerata
-  parziale (proposta: meno di metà delle voci precedenti) e quindi non tocca né
-  baseline né storico. Da confermare.
+  locali come le altre cache delle liste? Oggi nessun dato M3U è nel backup e,
+  se restano locali, una reinstallazione ricrea la baseline senza segnare nulla
+  come nuovo. Va progettata in una fase separata, con compatibilità e ripristino;
+  per ora il backup **non** è toccato.
+- **Dove mostrare le conferme**: le tre conferme (prima lettura corta, riduzione
+  sospetta, riallineamento dell'orologio) hanno bisogno di una schermata. Oggi
+  `M3uNoveltyStore` espone `notice()` e le anteprime; il posto naturale è la
+  pagina Liste M3U, da decidere insieme al passo UI.
+- **Tetto dello storico superato**: resta "non scrivere e segnalare". Manca la
+  decisione su cosa offrire all'utente (per esempio alzare il tetto o dire quali
+  liste lo superano).
 - **TestScript**: il formato è congelato qui e nel README; le liste di prova
   vanno aggiornate in un passo separato, quando richiesto.
