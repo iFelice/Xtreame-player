@@ -7,6 +7,7 @@ import it.felixvision.tv.data.catalog.VodStream
 import it.felixvision.tv.data.images.ImageHeaders
 import it.felixvision.tv.data.m3u.M3uCache
 import it.felixvision.tv.data.m3u.M3uClient
+import it.felixvision.tv.data.m3u.M3uDateIndex
 import it.felixvision.tv.data.m3u.M3uEntry
 import it.felixvision.tv.data.m3u.M3uFetchResult
 import it.felixvision.tv.data.m3u.M3uIndex
@@ -15,6 +16,9 @@ import it.felixvision.tv.data.m3u.M3uIndexResult
 import it.felixvision.tv.data.m3u.M3uLibrary
 import it.felixvision.tv.data.m3u.M3uPlaybackTarget
 import it.felixvision.tv.data.m3u.M3uPlaylist
+import it.felixvision.tv.data.m3u.M3uNoveltyRules
+import it.felixvision.tv.data.m3u.ReadDecision
+import it.felixvision.tv.data.m3u.M3uNoveltyStore
 import it.felixvision.tv.data.m3u.M3uRefreshSchedule
 import it.felixvision.tv.data.m3u.M3uTextResult
 import java.util.concurrent.ConcurrentHashMap
@@ -35,6 +39,21 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+
+/**
+ * Esito di una registrazione delle date ([M3uSourceService.recordDates]).
+ *
+ * [started] è falso quando lo storico non c'è o non è leggibile: in quel caso la
+ * lista non ha né baseline né novità e il catalogo usa solo le date dichiarate.
+ * [noveltyIds] sono gli identificativi (già legati alla sorgente) comparsi per la
+ * prima volta in questa lettura; [decision] porta il resto del motivo, comprese
+ * le conferme richieste e i casi in cui non si è scritto nulla.
+ */
+data class ReadOutcome(
+    val started: Boolean,
+    val noveltyIds: List<String> = emptyList(),
+    val decision: ReadDecision? = null,
+)
 
 /** Errore da mostrare in una riga non bloccante, legato a una sorgente. */
 data class M3uSourceError(
@@ -75,6 +94,11 @@ class M3uSourceService(
     private val cache: M3uCache,
     private val indexCache: M3uIndexCache,
     private val registry: M3uUrlRegistry,
+    /**
+     * Storico delle date. Facoltativo: senza, le voci M3U restano senza data e
+     * nessuna è una novità, esattamente come prima di questa funzione.
+     */
+    private val noveltyStore: M3uNoveltyStore? = null,
     private val clock: Clock = SystemClock,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -91,6 +115,16 @@ class M3uSourceService(
 
     /** Errori dell'ultimo aggiornamento, uno per sorgente. */
     val errors: StateFlow<Map<String, M3uSourceError>> = _errors.asStateFlow()
+
+    /**
+     * Indice delle date per sorgente, ricostruito dopo una lettura. È vuoto
+     * finché lo storico non viene letto: nessun effetto sul catalogo finché
+     * qualcuno non lo consuma.
+     */
+    private val _dateIndices = MutableStateFlow<Map<String, M3uDateIndex>>(emptyMap())
+
+    /** Ultimo indice delle date per sorgente (`m3u_…`). */
+    val dateIndices: StateFlow<Map<String, M3uDateIndex>> = _dateIndices.asStateFlow()
 
     private val _indexError = MutableStateFlow<String?>(null)
 
@@ -128,6 +162,7 @@ class M3uSourceService(
                     retryAttempts[source.id] = 0
                     _errors.value = _errors.value - source.id
                 }
+                refreshDates(source, playlist)
                 playlist
             }
             is M3uFetchResult.Failure -> {
@@ -223,9 +258,57 @@ class M3uSourceService(
         return M3uRefreshSchedule.shouldRefresh(snapshot?.fetchedAtMillis, clock.nowMillis())
     }
 
-    /** Catalogo Film della lista già scaricata, `null` se non c'è una copia. */
+    /**
+     * Catalogo Film della lista già scaricata, `null` se non c'è una copia.
+     *
+     * Se l'indice delle date c'è, ogni voce riceve la sua data di ordinamento
+     * (pubblicazione, inserimento dichiarato o primo avvistamento locale); se non
+     * c'è — lista mai letta con questa versione — le voci restano senza data,
+     * come prima. Gli identificativi non cambiano: preferiti e avanzamento
+     * continuano a trovarsi.
+     */
     fun catalogFor(source: Source): Catalog? =
-        playlists.value[source.id]?.let { M3uLibrary.buildCatalog(source.id, it.entries) }
+        playlists.value[source.id]?.let { playlist ->
+            M3uLibrary.buildCatalog(source.id, playlist.entries, _dateIndices.value[source.id])
+        }
+
+    /**
+     * Costruisce l'indice delle date di una lista: letto lo storico, la lista
+     * diventa per la prima volta base di riferimento (nessuna novità) e l'indice
+     * viene pubblicato in [dateIndices].
+     *
+     * Chiamatelo dopo un caricamento **completo e riuscito**: è l'unico punto in
+     * cui lo storico può cambiare. Errori, letture parziali e conferme in sospeso
+     * non applicano niente ([M3uNoveltyStore.applyRead] restituisce la decisione
+     * e non scrive), quindi la lista resta com'era.
+     */
+    suspend fun recordDates(source: Source, playlist: M3uPlaylist): ReadOutcome {
+        val store = noveltyStore ?: return ReadOutcome(started = false)
+        val ids = M3uDateIndex.localIds(playlist.entries).map { SourceIds.scoped(source.id, it) }
+        val decision = store.applyRead(source.id, ids)
+        val state = store.load(source.id)
+        val index = M3uDateIndex(
+            sourceId = source.id,
+            entries = playlist.entries,
+            state = state,
+            nowSeconds = clock.nowMillis() / 1000L,
+        )
+        mutex.withLock { _dateIndices.value = _dateIndices.value + (source.id to index) }
+        return ReadOutcome(
+            started = state != null,
+            noveltyIds = M3uNoveltyRules.noveltyIds(decision),
+            decision = decision,
+        )
+    }
+
+    /** Indice delle date della lista, `null` se non è ancora stato costruito. */
+    fun datesFor(source: Source): M3uDateIndex? = _dateIndices.value[source.id]
+
+    /** Dimentica le date di una lista sparita o spenta. */
+    fun forgetDates(sourceId: String) {
+        if (sourceId !in _dateIndices.value) return
+        _dateIndices.value = _dateIndices.value - sourceId
+    }
 
     /** Voci della lista già scaricata, `null` se non c'è una copia. */
     fun entriesFor(source: Source): List<M3uEntry>? = playlists.value[source.id]?.entries
@@ -261,6 +344,16 @@ class M3uSourceService(
         directUrlsFor(source)[streamId]
 
     /** Sorgente proprietaria di un identificativo aggregato, tra quelle note. */
+    /**
+     * Aggiorna lo storico e l'indice dopo un download riuscito. Silenzioso per
+     * scelta: un problema dello storico non deve far fallire il catalogo, che
+     * resta utilizzabile con le date dichiarate dalla lista.
+     */
+    private suspend fun refreshDates(source: Source, playlist: M3uPlaylist) {
+        if (noveltyStore == null) return
+        runCatching { recordDates(source, playlist) }
+    }
+
     fun sourceOf(streamId: String, sources: List<Source>): Source? {
         val sourceId = SourceIds.sourceOf(streamId) ?: return null
         return sources.firstOrNull { it.id == sourceId && it.type == SourceType.M3U }

@@ -36,12 +36,21 @@ data class M3uNoveltyState(
     }
 }
 
-/** Una voce nota: identificativo, prima volta vista e ultima volta vista. */
+/**
+ * Una voce nota: identificativo, prima volta vista e ultima volta vista.
+ *
+ * [baseline] dice se la voce c'era già alla **prima** lettura della lista. Non è
+ * un dettaglio: una voce della baseline non ha una data di primo avvistamento nel
+ * senso di Novità (non "è comparsa" davanti all'utente), quindi non è idonea e
+ * non riceve una data inventata per l'ordinamento delle categorie. La data grezza
+ * di [firstSeenAtMillis] serve solo a sapere quando è stato scritto lo storico.
+ */
 @Serializable
 data class M3uNoveltyEntry(
     val id: String,
     val firstSeenAtMillis: Long,
     val lastSeenAtMillis: Long,
+    val baseline: Boolean = false,
 )
 
 /**
@@ -254,7 +263,12 @@ object M3uNoveltyRules {
             return ReadDecision.ConfirmFirstRead(pending)
         }
         val seeded = current.map { id ->
-            M3uNoveltyEntry(id = id, firstSeenAtMillis = nowMillis, lastSeenAtMillis = nowMillis)
+            M3uNoveltyEntry(
+                id = id,
+                firstSeenAtMillis = nowMillis,
+                lastSeenAtMillis = nowMillis,
+                baseline = true,
+            )
         }
         return ReadDecision.Seed(seeded)
     }
@@ -312,7 +326,12 @@ object M3uNoveltyRules {
         nowMillis: Long,
     ): ConfirmDecision.Applied {
         val entries = current.map { id ->
-            M3uNoveltyEntry(id = id, firstSeenAtMillis = nowMillis, lastSeenAtMillis = nowMillis)
+            M3uNoveltyEntry(
+                id = id,
+                firstSeenAtMillis = nowMillis,
+                lastSeenAtMillis = nowMillis,
+                baseline = true,
+            )
         }
         return ConfirmDecision.Applied(
             state.copy(
@@ -417,7 +436,13 @@ object M3uNoveltyRules {
             }
         }
         for (id in novelty) {
-            updated += M3uNoveltyEntry(id = id, firstSeenAtMillis = nowMillis, lastSeenAtMillis = nowMillis)
+            // Comparsa dopo la baseline: è l'unica che può essere una novità.
+            updated += M3uNoveltyEntry(
+                id = id,
+                firstSeenAtMillis = nowMillis,
+                lastSeenAtMillis = nowMillis,
+                baseline = false,
+            )
         }
         val missing = previous.missing.toMutableList()
         for (entry in previous.entries) {

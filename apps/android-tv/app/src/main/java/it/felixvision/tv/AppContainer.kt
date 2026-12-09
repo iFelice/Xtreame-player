@@ -32,6 +32,7 @@ import it.felixvision.tv.data.images.FvpImageLoader
 import it.felixvision.tv.data.pairing.PairingClient
 import it.felixvision.tv.data.pairing.PairingCoordinator
 import it.felixvision.tv.data.m3u.M3uCache
+import it.felixvision.tv.data.m3u.M3uNoveltyStore
 import it.felixvision.tv.data.m3u.M3uClient
 import it.felixvision.tv.data.protection.ProtectedContentStore
 import it.felixvision.tv.data.protection.ProtectedPageAccess
@@ -384,6 +385,11 @@ class AppContainer(
         M3uUrlRegistry(Sources.parseM3uUrls(BuildConfig.FVP_M3U_URL))
     }
 
+    /** Storico delle date di Novità, un file per lista (vedi M3uNoveltyStore). */
+    val m3uNoveltyStore: M3uNoveltyStore by lazy {
+        M3uNoveltyStore(context = context, clock = clock)
+    }
+
     val m3uCache: M3uCache by lazy {
         M3uCache(context = context, json = json)
     }
@@ -400,6 +406,9 @@ class AppContainer(
             cache = m3uCache,
             indexCache = m3uIndexCache,
             registry = m3uUrlRegistry,
+            // Storico delle date: vive accanto alla copia delle liste, un file
+            // per sorgente. La UI non lo legge ancora.
+            noveltyStore = m3uNoveltyStore,
             clock = clock,
             scope = applicationScope,
         )
