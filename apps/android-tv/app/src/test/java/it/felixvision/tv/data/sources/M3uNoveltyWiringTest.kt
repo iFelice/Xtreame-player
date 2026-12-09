@@ -416,6 +416,7 @@ class M3uNoveltyWiringTest {
         assertEquals("solo la voce nuova può entrare", 1, blocked.unseen)
         assertEquals(3, blocked.futureDates)
 
+        // L'azione lavora sul contenuto già esaminato, senza riscaricare la lista.
         val action = service.alignNoveltyClock(source)
 
         assertEquals(M3uNoveltyAction.Applied(1), action)

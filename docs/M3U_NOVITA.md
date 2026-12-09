@@ -153,7 +153,10 @@ Regole che il pannello non viola mai:
 - **niente cancellazioni**: lo storico non si svuota e le voci sparite restano
   registrate, quindi se tornano non diventano nuove;
 - **nessuna associazione automatica**: le azioni non uniscono voci con
-  identificativi diversi, né usano titoli o percorsi degli indirizzi.
+  identificativi diversi, né usano titoli o percorsi degli indirizzi;
+- le date nel futuro si calcolano sul **primo** avvistamento, l'unica data che
+  nessuna lettura riscrive: l'ultimo avvistamento cambia a ogni lettura e non
+  direbbe niente di stabile.
 
 Se l'utente **ignora** l'avviso non succede niente di distruttivo: lo storico
 resta fermo com'è, la lista continua a comparire nel catalogo con le date

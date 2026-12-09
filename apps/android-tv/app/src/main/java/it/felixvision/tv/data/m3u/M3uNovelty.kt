@@ -386,12 +386,17 @@ object M3uNoveltyRules {
      * Date già salvate che, con l'ora corretta, risultano nel futuro. Non si
      * correggono: si segnalano, perché sono state registrate con un orologio
      * sbagliato e l'utente deve saperlo.
+     *
+     * Si guarda il **primo** avvistamento, non l'ultimo: è la data che ordina le
+     * voci e che decide l'idoneità a Novità, ed è l'unica che nessuna lettura
+     * successiva riscrive. L'ultimo avvistamento, per definizione, cambia a ogni
+     * lettura con l'ora corrente.
      */
     fun futureDates(state: M3uNoveltyState, nowMillis: Long): List<Pair<String, Long>> {
         val limit = nowMillis + CLOCK_TOLERANCE_MILLIS
         return state.entries
-            .filter { it.lastSeenAtMillis > limit }
-            .map { it.id to it.lastSeenAtMillis }
+            .filter { it.firstSeenAtMillis > limit }
+            .map { it.id to it.firstSeenAtMillis }
     }
 
     /**

@@ -135,10 +135,12 @@ class M3uNoveltyReviewTest {
 
     @Test
     fun `l'orologio indietro conta le date future e si risolve senza conferma`() {
+        // Le date nel futuro sono quelle del primo avvistamento: l'ultimo
+        // avvistamento lo riscrive comunque ogni lettura.
         val known = listOf(
-            entry("$SOURCE:a", lastSeen = 900_000L),
-            entry("$SOURCE:b", lastSeen = 950_000L),
-            entry("$SOURCE:c", lastSeen = 100_000L),
+            entry("$SOURCE:a", firstSeen = 900_000L),
+            entry("$SOURCE:b", firstSeen = 950_000L),
+            entry("$SOURCE:c", firstSeen = 100_000L),
         )
 
         val review = M3uNoveltyReviews.review(
