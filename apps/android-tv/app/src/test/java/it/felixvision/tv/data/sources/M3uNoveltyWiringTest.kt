@@ -401,15 +401,14 @@ class M3uNoveltyWiringTest {
     fun `riallineare l orologio registra le voci nuove e lascia le date future com erano`() = runBlocking {
         val service = service()
         val source = source()
-        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE))
-        service.playlist(source)
-        // Storico scritto con un orologio avanti: le date salvate sono nel futuro.
-        val store = M3uNoveltyStore(dir = directory)
-        val known = store.load(source.id)!!.entries.map { it.id }
+        // Storico già creato quando l'orologio della TV era avanti: il primo
+        // avvistamento delle voci è una data che non è ancora arrivata.
         val future = System.currentTimeMillis() + 3_600_000L
-        M3uNoveltyStore(dir = directory, clock = Clock { future }).applyRead(source.id, known)
+        val ahead = M3uNoveltyStore(dir = directory, clock = Clock { future })
+        ahead.applyRead(source.id, listOf("uno", "due", "tre").map { SourceIds.scoped(source.id, it) })
         enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE, ITEM_QUATTRO, SRC_QUATTRO))
-        service.playlist(source, forceRefresh = true)
+
+        service.playlist(source)
 
         val blocked = service.noveltyReview(source)!!
         assertEquals(M3uNoveltyNotice.CLOCK_BEHIND, blocked.notice)
@@ -426,9 +425,10 @@ class M3uNoveltyWiringTest {
         assertEquals(3, after.futureDates)
         assertFalse("niente da confermare", after.awaitingConfirmation)
         val stored = M3uNoveltyStore(dir = directory).load(source.id)!!
+        assertEquals("le voci nuove entrano adesso", 1, stored.entries.count { !it.baseline })
         assertTrue(
-            "le voci salvate con l'orologio avanti restano nel futuro, non vengono arretrate",
-            stored.entries.any { it.lastSeenAtMillis > System.currentTimeMillis() + 60_000L },
+            "le date scritte con l'orologio avanti restano nel futuro, non vengono arretrate",
+            stored.entries.filter { it.baseline }.all { it.firstSeenAtMillis > System.currentTimeMillis() },
         )
     }
 
