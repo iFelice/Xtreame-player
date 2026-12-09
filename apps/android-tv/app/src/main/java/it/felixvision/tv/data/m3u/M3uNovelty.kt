@@ -282,6 +282,12 @@ object M3uNoveltyRules {
         // La lista può essere cambiata dopo la proposta: si ricontrolla il contenuto.
         if (fingerprint(entryIds) != pending.fingerprint) return ConfirmDecision.Stale(pending)
         val current = entryIds.distinct()
+        // Conferma della **prima** lettura: non è una riduzione ma una lista
+        // corta o vuota che diventa la baseline. Nessuna voce è una novità,
+        // altrimenti una lista appena aggiunta farebbe un'ondata di "nuovo".
+        if (state.awaitingFirstRead && state.entries.isEmpty()) {
+            return applyFirstReadConfirmation(state, current, nowMillis)
+        }
         val know = state.entries.mapTo(HashSet()) { it.id }
         val novelty = current.filterNot { it in know }
         if (knownCount(state) + novelty.size > MAX_TRACKED_ENTRIES) {
@@ -293,6 +299,32 @@ object M3uNoveltyRules {
             )
         }
         return ConfirmDecision.Applied(applyRead(state, current, novelty, nowMillis), novelty)
+    }
+
+    /**
+     * Basale creata dopo la conferma di una prima lettura corta o vuota: tutte
+     * le voci sono note con la stessa data e nessuna entra in Novità. È lo
+     * stesso esito di [decideFirstRead], senza il limite minimo di voci.
+     */
+    private fun applyFirstReadConfirmation(
+        state: M3uNoveltyState,
+        current: List<String>,
+        nowMillis: Long,
+    ): ConfirmDecision.Applied {
+        val entries = current.map { id ->
+            M3uNoveltyEntry(id = id, firstSeenAtMillis = nowMillis, lastSeenAtMillis = nowMillis)
+        }
+        return ConfirmDecision.Applied(
+            state.copy(
+                entries = entries,
+                missing = emptyList(),
+                historyUpdatedAtMillis = maxOf(state.historyUpdatedAtMillis, nowMillis),
+                lastReadAtMillis = nowMillis,
+                awaitingFirstRead = false,
+                pending = null,
+            ),
+            noveltyIds = emptyList(),
+        )
     }
 
     /**

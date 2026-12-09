@@ -348,4 +348,37 @@ class M3uNoveltyTest {
 
         assertTrue("atteso Rejected, trovato $decision", decision is ReadDecision.Rejected)
     }
+
+    @Test
+    fun `la conferma di una prima lettura corta non produce novita`() {
+        // Bug trovato dalla suite Android: senza questo caso una lista appena
+        // aggiunta con 2 voci avrebbe fatto un'ondata di "nuovo" alla conferma.
+        val pending = PendingRead(5_000L, 2, 0, 2, M3uNoveltyRules.fingerprint(ids("a", "b")))
+        val base = M3uNoveltyState(
+            sourceId = sourceId,
+            historyUpdatedAtMillis = 5_000L,
+            awaitingFirstRead = true,
+            pending = pending,
+        )
+
+        val decision = M3uNoveltyRules.applyConfirmation(base, ids("a", "b"), pending.fingerprint, 7_000L)
+
+        assertTrue("atteso Applied, trovato $decision", decision is ConfirmDecision.Applied)
+        val applied = decision as ConfirmDecision.Applied
+        assertTrue(applied.noveltyIds.isEmpty())
+        assertEquals(2, applied.state.entries.size)
+        assertEquals(7_000L, applied.state.entries.first().firstSeenAtMillis)
+    }
+
+    @Test
+    fun `la conferma di una riduzione su storico con voci resta una novita`() {
+        // Al contrario della prima lettura: qui la conferma non aggiunge una
+        // baseline, quindi le voci mai viste restano novità.
+        val pending = PendingRead(5_000L, 3, 2, 1, M3uNoveltyRules.fingerprint(ids("v0", "v1", "nuova")))
+        val base = state(10).copy(pending = pending)
+
+        val decision = M3uNoveltyRules.applyConfirmation(base, ids("v0", "v1", "nuova"), pending.fingerprint, 7_000L)
+
+        assertEquals(listOf("nuova"), (decision as ConfirmDecision.Applied).noveltyIds)
+    }
 }
