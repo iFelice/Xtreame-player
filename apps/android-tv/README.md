@@ -330,6 +330,44 @@ http://server.esempio/puntata-02.mp4
   a un video (`.mp4`, `.mkv`, oppure a un `.m3u8` servito come stream);
 - il file può pesare al massimo 5 MB.
 
+##### Date dichiarate dalla lista (`tvg-published`, `tvg-added`)
+
+**Non fanno parte del formato M3U esteso**: nessuna specifica le prevede, come
+non prevede `tvg-id` o `tvg-logo`. Sono un'**estensione concordata** con chi
+prepara le liste di prova, e servono solo a due cose: ordinare i contenuti
+dentro la categoria e decidere cosa mostra Novità. Una lista che non le ha
+funziona esattamente come prima.
+
+```
+#EXTINF:-1 tvg-id="p1v1" group-title="Film" tvg-published="1764547200" tvg-added="1764633600",Puntata 1
+http://server.esempio/puntata-01.mp4
+```
+
+- `tvg-published`: data di pubblicazione sul sito, **epoch UTC in secondi**;
+- `tvg-added`: data in cui la voce è entrata nella lista, **epoch UTC in
+  secondi**;
+- stanno sulla riga `#EXTINF`, sono facoltativi e valgono per la voce che
+  segue. **Non** si mettono in `#EXTVLCOPT`: quelle direttive servono al player
+  (header HTTP) e nessun altro client le legge come date.
+- Un valore illeggibile (`ieri`, `0`, vuoto) o troppo avanti nel futuro (oltre
+  30 giorni) viene **ignorato**: la voce resta senza data, il parsing non
+  fallisce. Un numero di 13 cifre viene letto come millisecondi e riportato a
+  secondi. Una data di un anno lontano (1999, 2030) **non** viene scartata per
+  l'anno: se è un numero di secondi plausibile si usa così com'è.
+- Le due date si usano separatamente: dentro la categoria ordina la
+  pubblicazione, poi l'inserimento dichiarato; Novità guarda solo l'inserimento
+  e il primo avvistamento locale (vedi `docs/M3U_NOVITA.md`).
+
+Limiti noti, da tenere presenti quando si scrive una lista:
+
+- la voce è riconosciuta dal `tvg-id` e, se manca, dall'indirizzo: se il server
+  cambia host o token la voce risulta nuova;
+- due voci con lo stesso `tvg-id` ricevono i suffissi `-2`, `-3`… secondo
+  l'ordine del file: dopo un riordino i suffissi possono scambiarsi, e con loro
+  le date;
+- le voci presenti alla prima lettura della lista non hanno data: è
+  voluto, così non sembrano tutte nuove.
+
 #### Indice delle liste
 
 L'indirizzo compilato può essere un **indice**: un file di testo con una lista

@@ -20,6 +20,13 @@ import kotlinx.serialization.Serializable
  *   proprio perché i player che li leggono (VLC, Kodi) lo mandino.
  * @property referer `#EXTVLCOPT:http-referrer` (o `http-referer`) della voce:
  *   il Referer della pagina, richiesto da alcuni server per i film.
+ * @property publishedAt `tvg-published` dell'`#EXTINF` in secondi epoch: la
+ *   data di pubblicazione sul sito. È un'estensione concordata, non un
+ *   attributo standard: `null` quando la lista non la dichiara. Vedi
+ *   [M3uDates].
+ * @property addedAt `tvg-added` dell'`#EXTINF` in secondi epoch: la data in cui
+ *   la voce è entrata nella lista, sempre dichiarata dalla lista e sempre
+ *   facoltativa.
  */
 @Serializable
 data class M3uEntry(
@@ -31,6 +38,8 @@ data class M3uEntry(
     val logo: String? = null,
     val userAgent: String? = null,
     val referer: String? = null,
+    val publishedAt: Long? = null,
+    val addedAt: Long? = null,
 ) {
 
     /**

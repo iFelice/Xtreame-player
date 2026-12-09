@@ -57,6 +57,13 @@ sealed interface M3uParseResult {
  * nella lista. Non si usa il nome del file dell'indirizzo: nelle liste reali
  * molti indirizzi finiscono con lo stesso nome.
  *
+ * **Date** (estensione concordata, non standard): gli attributi
+ * `tvg-published` e `tvg-added` della riga `#EXTINF` vengono letti in secondi
+ * epoch e finiscono in [M3uEntry.publishedAt] e [M3uEntry.addedAt]. Un valore
+ * non valido non fa fallire il parsing: la voce resta senza data (regole in
+ * [M3uDates]). Le direttive `#EXTVLCOPT` e `#EXTGRP` non contengono date e non
+ * vengono lette a questo scopo.
+ *
  * Se il file è una playlist HLS e non una lista, l'esito è
  * [M3uParseResult.Failure] con [M3uFailure.HLS_PLAYLIST]: una playlist di
  * segmenti non è un catalogo e non va mostrata come tale.
@@ -181,6 +188,10 @@ object M3uParser {
             tvgName = attributes["tvg-name"]?.trim()?.takeIf { it.isNotEmpty() },
             tvgId = attributes["tvg-id"]?.trim()?.takeIf { it.isNotEmpty() },
             logo = attributes["tvg-logo"]?.trim()?.takeIf { it.isNotEmpty() },
+            // Le date sono un'estensione della lista, non uno standard: se ci
+            // sono si leggono, se non ci sono la voce resta senza data.
+            publishedAt = M3uDates.parseEpochSeconds(attributes[M3uDates.ATTRIBUTE_PUBLISHED]),
+            addedAt = M3uDates.parseEpochSeconds(attributes[M3uDates.ATTRIBUTE_ADDED]),
         )
     }
 
