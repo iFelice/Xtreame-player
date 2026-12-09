@@ -250,6 +250,13 @@ Ora la regola è a più livelli:
 | indirizzi validi + una riga rotta | `Success(complete = false)`, `TRUNCATED` | gli indirizzi valgono, la risposta **non** conta come intera |
 | elenco raggiungibile che rimpicciolisce | riga d'errore "sembra incompleto" | restano tutte |
 
+La regola dell'elenco effettivo è **una sola** (`M3uSourceService.prepare`):
+finché non è tutto pulito — ogni voce ha risposto e nessun elenco è sospetto —
+non sparisce niente; vale l'elenco letto solo quando tutte le condizioni tengono.
+Un primo tentativo applicava la fusione soltanto alle voci sospette: una lettura
+**incompleta** (troncata, o con una voce in errore) sostituiva comunque in parte
+l'elenco e poteva togliere una sorgente. L'ha trovato la CI, non la rilettura.
+
 L'ultimo caso è `M3uIndexIntegrity`: `0` liste al posto di alcune, oppure meno di
 un terzo con almeno tre liste prima. Una pagina d'errore con `200` può anche
 essere un indice di una riga sola: il confronto con l'elenco di ieri è l'unico

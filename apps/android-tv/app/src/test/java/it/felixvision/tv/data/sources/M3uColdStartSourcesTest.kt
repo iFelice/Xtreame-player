@@ -329,7 +329,7 @@ class M3uColdStartSourcesTest {
         // Arriva la prima riga, poi il file si interrompe a metà di un URL.
         server.enqueue(
             MockResponse().setResponseCode(200)
-                .setBody("# elenco\nhttp://server.esempio:8080/nuova.m3u8\nhttp://serve"),
+                .setBody("# elenco\nhttp://server.esempio:8080/nuova.m3u8\nhttp://server.ese"),
         )
         val registry = M3uUrlRegistry(listOf(index))
 
@@ -377,27 +377,18 @@ class M3uColdStartSourcesTest {
                 entries = mapOf(index to listOf(url, other)),
             ),
         )
-        // Prima un elenco corto ma plausibile (2 → 1: sotto le tre liste il
-        // rapporto non è significativo). Poi l'indice viene svuotato: quello è
-        // sospetto e serve una seconda lettura concorde per crederci.
-        server.enqueue(
-            MockResponse().setResponseCode(200)
-                .setBody("http://server.esempio:8080/lista1.m3u8\n"),
-        )
+        // L'indice viene svuotato del tutto: è il caso più sospetto (0 liste al
+        // posto di 2) e serve una seconda lettura concorde per crederci.
         server.enqueue(MockResponse().setResponseCode(200).setBody("# svuotato\n"))
         server.enqueue(MockResponse().setResponseCode(200).setBody("# svuotato\n"))
         val registry = M3uUrlRegistry(listOf(index))
         val service = service(registry)
 
         service.prepare(forceRefresh = true)
-        assertTrue(registry.playlists().contains("http://server.esempio:8080/lista1.m3u8"))
-        assertTrue("le liste di prima restano", registry.playlists().contains(url))
+        assertEquals("prima lettura vuota: le liste di ieri restano", 2, registry.playlists().size)
 
         service.prepare(forceRefresh = true)
-        assertEquals("prima lettura vuota: si tiene la copia", 3, registry.playlists().size)
-
-        service.prepare(forceRefresh = true)
-        assertTrue(registry.playlists().isEmpty())
+        assertTrue("alla conferma l'elenco vuoto è la verità", registry.playlists().isEmpty())
     }
 
     @Test

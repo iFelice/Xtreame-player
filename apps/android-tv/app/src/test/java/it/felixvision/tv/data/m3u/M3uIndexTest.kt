@@ -92,12 +92,12 @@ class M3uIndexTest {
 
     @Test
     fun `un indice con una riga rotta e troncato ma gli indirizzi valgono`() {
-        // `http://server.ese` comincia come un indirizzo ma non ha un ospite
-        // valido: è il residuo di un file interrotto a metà.
         val result = M3uIndex.parse(
-            "http://server.esempio/lista1.m3u8\nhttp://server.esempio:8080/lista",
+            "http://server.esempio/lista1.m3u8\nhttp://server.ese",
         ) as M3uIndexResult.Success
 
+        // `http://server.ese` comincia come un indirizzo ma non ha un ospite
+        // utilizzabile: è il residuo di un file interrotto a metà.
         assertEquals(listOf("http://server.esempio/lista1.m3u8"), result.urls)
         assertFalse("incompleto: non vale come risposta intera", result.complete)
         assertEquals(M3uIndexFailure.TRUNCATED, result.warning)

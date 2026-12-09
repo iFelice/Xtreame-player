@@ -273,24 +273,28 @@ class M3uSourceService(
         }
         _indexError.value = resolutions.mapNotNull { it.error }.firstOrNull()
         rememberDirectLists(resolutions)
-        // Elenco effettivo: per le voci sospette restano le liste di ieri, con in
-        // più quelle nuove. È un sottoinsieme sicuro in entrambi i casi — se una
-        // lista è stata davvero eliminata resta solo fino al prossimo controllo,
-        // se il file era troncato nessuna sorgente sparisce.
-        val effective = LinkedHashSet<String>()
-        for (resolution in resolutions) {
-            if (resolution.entry in suspicious) {
-                effective += snapshot?.entries?.get(resolution.entry).orEmpty()
-            }
-            effective += resolution.playlists
-        }
+        // Elenco effettivo. Regola unica: **niente sparisce** finché non è tutto
+        // pulito — ogni voce ha risposto, nessun elenco è sospetto. In quel caso
+        // vale l'elenco letto (anche se è vuoto); in ogni altro caso si tiene
+        // tutto quello che si conosceva già, più quello che si è appena letto.
+        // Così un file troncato, una pagina d'errore o un errore di rete non
+        // possono togliere una sorgente, e non serve ricordarsi un caso per uno.
+        val current = LinkedHashSet<String>()
+        for (resolution in resolutions) current += resolution.playlists
+        val known = LinkedHashSet<String>()
+        known += registry.playlists()
+        known += snapshot?.entries.orEmpty().values.flatten()
+        val canReplace = resolutions.isNotEmpty() &&
+            suspicious.isEmpty() &&
+            resolutions.all { it.answered }
+        val effective = if (canReplace) current.toList() else (known + current).toList()
         // Si salva solo un elenco non ambiguo: uno sospetto o incompleto non
         // diventa la copia di domani, e la voce in dubbio conserva le liste di
         // ieri (così la lettura successiva confronta ancora con quelle).
         val mapping = resolutions.associate { resolution ->
-            val previous = snapshot?.entries?.get(resolution.entry).orEmpty()
+            val previousForEntry = snapshot?.entries?.get(resolution.entry).orEmpty()
             val value = if (resolution.entry in suspicious) {
-                (previous + resolution.playlists).distinct()
+                (previousForEntry + resolution.playlists).distinct()
             } else {
                 resolution.playlists
             }
@@ -298,10 +302,10 @@ class M3uSourceService(
         }.filterValues { it.isNotEmpty() }
         val suspiciousCounts = resolutions.mapNotNull { resolution ->
             val previousCount = previousSuspicious[resolution.entry] ?: 0
-            val suspiciousNow = raw.first { it.entry == resolution.entry }.let { it.entry in suspicious }
+            val inDoubt = raw.first { it.entry == resolution.entry }.let { it.entry in suspicious }
             when {
                 // Ancora in dubbio: si conta la lettura.
-                suspiciousNow -> resolution.entry to (previousCount + 1)
+                inDoubt -> resolution.entry to (previousCount + 1)
                 // Il dubbio decade quando la voce risponde e l'elenco non è più
                 // sospetto (confermato o tornato coerente). Un errore di rete,
                 // invece, non lo cancella: la prossima lettura confronterà
@@ -326,9 +330,6 @@ class M3uSourceService(
         // vuoto è una risposta vera (indice intenzionalmente vuoto) e non va
         // coperto con le liste di prima. In ogni altro caso si tiene l'ultima
         // copia buona, come sempre.
-        val canReplace = resolutions.isNotEmpty() &&
-            suspicious.isEmpty() &&
-            resolutions.all { it.answered }
         if (canReplace) {
             registry.replaceResolved(effective.toList())
         } else {
