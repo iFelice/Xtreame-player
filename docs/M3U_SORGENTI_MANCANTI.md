@@ -500,6 +500,42 @@ Quindi il caso B è **confermato sul dispositivo virtuale** e la correzione
 funziona lì. Resta aperto, perché non provato: la TV fisica e i casi di indice
 incompleto/malformato di §6.1.1 (coperti da test, non da una prova manuale).
 
+### 8.2 Esito CI di C3 (build `164bf54b`)
+
+- **Android TV CI**, job `verify`: 1458 test eseguiti, **1458 superati, 0
+  falliti**, 0 errori;
+- **Android Mobile CI**, job `verify`: verde;
+- job `emulatore`: **saltato** dal workflow, come prima.
+
+La prima esecuzione della build era rossa: 3 test (1455/1458) cadevano perché un
+elenco sospetto veniva marcato "non risolto" e l'avviso di troncamento non
+arrivava alla riga dell'indice. Corretto in `164bf54b`: la diagnosi ora si
+**aggiunge** alla risposta senza cancellarla, e `_indexError` mostra errore
+oppure avviso. Dopo la correzione il job TV è verde.
+
+Come per C1/C2, questo è il risultato **della CI**, non di una prova sul
+dispositivo.
+
+### 8.3 C3 da provare a mano (comandi preparati, non eseguiti)
+
+Su emulatore Android TV, **non** sulla TV fisica:
+
+1. indice con tre liste, app avviata, liste visibili;
+2. sostituire l'indice con **due** liste e "Aggiorna catalogo": la terza resta
+   nel catalogo e compare il riquadro "Liste sparite dall'indice: verifica
+   richiesta" con il suo nome, nessun indirizzo;
+3. "Annulla la verifica": il riquadro sparisce, le tre liste restano;
+4. rifare il passo 2 e "Conferma la rimozione": la terza esce dal catalogo,
+   compare in "Non più nell'indice", e la sua copia/storico/preferiti restano;
+5. rimettere la terza lista nell'indice: rientra **con lo stato che aveva**
+   (se era spenta, resta spenta);
+6. servire una pagina d'errore al posto dell'indice: nessuna proposta, solo la
+   riga dell'indice in errore.
+
+Comandi di base (stesso schema di §8, nessun dato dell'utente toccato): sostituire
+il file servito dall'indice e premere "Aggiorna catalogo"; per la prova del file
+arrivato a metà servire prima tre righe valide e poi una riga rotta.
+
 ## 9. Cosa non è stato fatto
 
 - **C3 è applicata e coperta da test automatici** (§6.6), ma **non** è provata
