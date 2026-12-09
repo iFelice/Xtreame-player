@@ -101,14 +101,61 @@ Due dettagli utili:
 | app installata da una build debug (stessa chiave di debug del Mac) | aggiorna in place | **conservati** (DataStore e `filesDir` restano) |
 | app non installata | installa | prima installazione |
 
-Quindi, **nella pratica**, sulla TV di casa (release) la build di prova **non
-può sostituire** l'app: le firme non coincidono e Android rifiuta
-l'aggiornamento. Le due strade sono:
+Quindi, **nella pratica**, sulla TV di casa (release) la build di prova di
+**debug** non può sostituire l'app: le firme non coincidono e Android rifiuta
+l'aggiornamento. Le strade possibili sono tre, dalla più sicura:
 
-1. **Disinstallare prima** (la strada usata qui, §1.2) — accettando che
-   **i dati dell'app vengono cancellati**;
-2. installare su una TV/emulatore senza l'app, così non si tocca nulla di
-   esistente.
+| Strada | Dati dell'app attuale | Quando usarla |
+|---|---|---|
+| **A. Emulatore Android TV sul Mac** (`avdmanager`/Android Studio) | **intatti**: l'app vera non viene toccata | sempre, è la via consigliata |
+| **B. Build locale firmata con la chiave di release** | **conservati**: è un aggiornamento in place, stessa firma | per la prova sul TV vero senza perdere niente |
+| **C. Disinstallare e installare la debug** (§1.2) | **cancellati** (salvo backup esportato) | ultima scelta |
+
+**A. Emulatore.** Sul Mac, un AVD con immagine *Android TV* (API 34 o simile),
+`adb -s emulator-5554 install app-debug.apk`: stessa app, stessi controlli,
+nessun rischio per i dati sulla TV. Il telecomando dell'emulatore ha le frecce,
+OK e Indietro (e `adb shell input keyevent` per gli script); la pressione lunga
+si prova con `adb shell input swipe 0 0 0 0 800` o tenendo premuto il tasto con
+il mouse. Limite: la resa grafica e la velocità del D-pad non sono quelle della
+TV.
+
+**B. Aggiornamento in place firmato con la chiave di release** — la via per il
+TV vero senza perdere niente. Il keystore di release è già quello delle
+versioni pubblicate (`felixvp`): compilando con **quegli** segreti, l'APK della
+PR ha la **stessa firma** dell'app installata, quindi `adb install -r` è un
+aggiornamento normale: DataStore, `filesDir`, preferiti, avanzamento, PIN,
+storico M3U e ordinamenti **restano**.
+
+```bash
+cd apps/android-tv
+FVP_KEYSTORE_PATH="$HOME/Library/Application Support/FelixVP/felixvp-release.p12" \
+FVP_KEYSTORE_PASSWORD='…' FVP_KEY_ALIAS='felixvp' FVP_KEY_PASSWORD='…' \
+FVP_M3U_URL="http://192.168.1.50:8080/test.m3u8" \
+FVP_VERSION_CODE=999 FVP_VERSION_NAME="0.1.0-test" \
+./gradlew assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+Cose da sapere prima:
+
+- `FVP_VERSION_CODE=999` serve perché l'APK ha la stessa firma ma un `versionCode`
+  basso: senza, Android risponde `INSTALL_FAILED_VERSION_DOWNGRADE`;
+- le password **non** vanno scritte nel repository né in un file versionato: si
+  passano da ambiente o dal gestore di segreti, e restano fuori dalla cronologia
+  della shell se le chiedi con `read -s`;
+- la build di release **non è debuggable**: `adb shell run-as` non funziona, quindi
+  i file dello storico su disco non si leggono (§5 si salta). Le verifiche
+  visive restano tutte valide;
+- l'APK contiene **solo la lista di prova**: finché resta installato, le liste
+  reali non ci sono. Per tornare all'app normale si reinstalla l'APK di release
+  da `iFelice/felixvp-releases` (`adb install -r FelixVP.apk`, stesso keystore):
+  i dati restano;
+- **prima** di installare, esporta comunque il backup da Impostazioni › Backup
+  (preferiti, I miei canali, nascosti, avanzamento, VPN). Non copre PIN,
+  credenziali e storico M3U, quindi non è una rete di sicurezza completa.
+
+**C. Disinstallare e installare la debug** (la strada più semplice, §1.2):
+cancella i dati. Da usare solo su una TV senza dati da conservare.
 
 ### 1.2 Cosa si perde disinstallando (e cosa no)
 
