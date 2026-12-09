@@ -518,6 +518,9 @@ dispositivo.
 
 ### 8.3 C3 da provare a mano (comandi preparati, non eseguiti)
 
+Procedura completa, con indice e liste dedicati e la separazione dalla prova
+NOVITÀ: **`docs/M3U_C3_PROVA_EMULATORE.md`**. In breve:
+
 Su emulatore Android TV, **non** sulla TV fisica:
 
 1. indice con tre liste, app avviata, liste visibili;

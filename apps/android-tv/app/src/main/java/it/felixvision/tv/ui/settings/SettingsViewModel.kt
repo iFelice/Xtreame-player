@@ -733,15 +733,16 @@ class SettingsViewModel(
         val names = runCatching { container.m3uSourceService.pendingRemovalNames() }
             .getOrDefault(emptyList())
         val removed = runCatching {
-            // Etichetta e nome, come le altre righe: la posizione (`M2`) resta
-            // quella che la lista aveva, così l'elenco non si rinumera sotto gli
-            // occhi di chi guarda.
+            // Solo il nome: la posizione (`M2`) è quella delle liste **in elenco**
+            // e si ricompatta quando una lista esce, quindi mostrarla qui darebbe
+            // due righe con lo stesso numero. Il nome del file basta a riconoscere
+            // la lista, e l'indirizzo non si mostra mai.
             val urls = container.m3uSourceService.removedListUrls().toSet()
             val stored = container.sourceRepository.storedM3uSources()
             val names = Sources.displayNames(stored)
             stored
                 .filter { it.m3uUrl != null && it.m3uUrl in urls }
-                .map { source -> "${source.label}${Sources.LABEL_SEPARATOR}${names[source.id] ?: source.label}" }
+                .map { source -> names[source.id] ?: Sources.fileNameOf(source.m3uUrl) }
         }.getOrDefault(emptyList())
         val row = pending?.let { proposal ->
             M3uRemovalPanel.row(
