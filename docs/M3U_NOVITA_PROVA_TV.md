@@ -508,6 +508,40 @@ Nello storico (`m3u_novelty_*.json`): le 8 voci della baseline hanno
 dell'ora della lettura. È la prova che l'idoneità a NOVITÀ viene dal confronto
 con la baseline e non da una data dichiarata.
 
+### 5.1 I due modi in cui si legge lo storico: non sono lo stesso caso
+
+Le due letture vanno tenute separate, perché la prima **non tocca il disco** e la
+seconda **sposta un file**.
+
+**a) Lettura valida — sola lettura (`M3uNoveltyStore.load`).**
+
+- È quella usata da `ensureDates` all'avvio dalla copia e da `noveltyReview`
+  quando il pannello deve solo dire cosa chiedere.
+- Non chiama mai `applyRead`, quindi non scrive, non aggiorna `lastSeen`, non
+  crea la baseline e non applica conferme: l'unico effetto è in memoria, cioè
+  l'indice delle date pubblicato in `dateIndices`.
+- Prova che sia davvero così: il testo e la data di modifica di
+  `m3u_novelty_*.json` sono identici prima e dopo il riavvio (test
+  `all avvio lo storico non viene riscritto`); con lo storico **assente** il file
+  non viene creato (test `all avvio senza storico…`).
+- Una conferma in sospeso resta in sospeso: `ensureDates` non decide niente.
+
+**b) Storico corrotto — il file viene messo da parte.**
+
+- Il percorso è dentro `readLocked` (`M3uNoveltyStore`): se il parsing del JSON
+  fallisce, il file viene **rinominato** in `<nome>.corrotto` (`renameTo`, una
+  volta sola) e la lettura restituisce `null`. Il file originale non viene mai
+  sovrascritto né cancellato.
+- Quindi, dopo un avvio con lo storico corrotto: nessun indice delle date (voci
+  senza data, NOVITÀ vuota), nessuna baseline creata in silenzio, e la copia
+  `.corrotto` resta lì per l'ispezione. La riga "Storico delle date" in
+  Impostazioni › Liste M3U dice che lo storico è stato ritrovato corrotto e
+  offre "Verifica di nuovo la lista".
+- Attenzione a un caso vicino ma diverso: un file con `version` **maggiore** di
+  quella dell'app **non** è considerato corrotto, non viene rinominato e viene
+  semplicemente ignorato (`null`). Le due cose non vanno confuse in prova.
+- Su emulatore con build di debug entrambi i casi si vedono dal `run-as` (§8.7).
+
 ---
 
 ## 6. Cosa questa prova **non** copre
@@ -532,3 +566,236 @@ con la baseline e non da una data dichiarata.
 - [ ] D: dopo il riavvio NOVITÀ e ordine per data tornano **subito** dalla copia su disco, storico non riscritto, nessuna conferma in sospeso, funziona anche senza rete
 - [ ] E: telecomando (sinistra/destra/su/giù, OK, Indietro, pressione lunga)
 - [ ] F (facoltativo): riduzione e orologio indietro con le conferme del pannello
+
+Se la prova si fa su **emulatore** (§8), annotare anche: nessuna richiesta di
+rete alla riapertura (§8.6), storico intatto nel caso valido e `.corrotto`
+conservato nel caso illeggibile (§8.7).
+
+---
+
+## 8. Prova su emulatore Android TV (Mac): comandi e prerequisiti
+
+Tutto **senza eseguire niente** su una TV fisica: l'emulatore ha il suo
+`applicationId` installato in una sandbox separata e l'app installata sulla TV
+di casa non viene toccata. La lista di prova resta quella locale di §2: **nessun
+account o indirizzo reale** in nessun comando.
+
+### 8.1 Cosa serve scaricare (una volta sola)
+
+| Componente | Dove | Dimensione indicativa |
+|---|---|---|
+| Android Studio (ultima stabile) | developer.android.com/studio | ~1,2 GB il programma (`Android Studio.app`) |
+| **SDK Platform 37** (compileSdk del progetto) | SDK Manager → *SDK Platforms* | ~600-700 MB |
+| **Android SDK Build-Tools / Platform-Tools** (`adb`, `sdkmanager`) | SDK Manager → *SDK Tools* | ~150-200 MB |
+| **Android Emulator** | SDK Manager → *SDK Tools* | ~500 MB (qemu inclusi per `arm64-v8a`/`x86_64`) |
+| **System image Android TV** | SDK Manager → *SDK Platforms*, colonna *Android TV* | ~1,3-1,6 GB per immagine (x86_64 su Mac Intel, arm64-v8a su Apple Silicon) |
+| Gradle 9.6.0 + dipendenze della prima build | automatico da `./gradlew` | ~1-1,5 GB in `~/.gradle` |
+| Progetto (build + test) | `apps/android-tv/app/build` | ~1-2 GB |
+
+**Totale indicativo: ~6-8 GB liberi** su disco, di cui ~3 GB di SDK/immagine,
+~1,5 GB di Gradle e il resto build e cache. L'istanza AVD occupa **1-3 GB**:
+sotto *Device Manager → Edit* conviene portare lo storage interno a **4096 MB**
+e la RAM a **2048 MB** (le immagini TV sono più pesanti di quelle per telefono).
+Senza Mac Apple Silicon lo standard `x86_64`; su Apple Silicon serve l'immagine
+**arm64-v8a** (le x86 non partono).
+
+Il **plugin Gradle di Android (AGP 9.4.1) richiede JDK 17+**: quello dentro
+Android Studio basta, e la build usa anche il JDK del sistema se `JAVA_HOME` è
+impostato (vedi §2 del README dell'app TV).
+
+### 8.2 Creare l'emulatore (Apple Silicon / Intel)
+
+```bash
+# percorsi standard dell'SDK installato da Android Studio
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+
+# 1) elenco delle immagini Android TV disponibili per la propria architettura
+#    (Apple Silicon: arm64-v8a; Intel: x86_64)
+sdkmanager --list | grep -i "android-tv"
+
+# 2) installazione dell'immagine (esempio API 34: adattare il pacchetto mostrato
+#    dal comando sopra). Sostituire arm64-v8a con x86_64 su Intel.
+sdkmanager "system-images;android-34;android-tv;arm64-v8a"
+
+# 3) creazione dell'AVD (nome libero: qui "fvp-tv")
+avdmanager create avd \
+  --name fvp-tv \
+  --package "system-images;android-34;android-tv;arm64-v8a" \
+  --device "tv_1080p"
+
+# 4) dimensione dello schermo/memoria, solo se serve (facoltativo)
+#    ~/.android/avd/fvp-tv.avd/config.ini  → hw.ramSize=2048, disk.dataPartition.size=4G
+```
+
+Avvio:
+
+```bash
+emulator -avd fvp-tv -no-snapshot-load &
+adb devices                     # attendere "emulator-5554  device"
+```
+
+### 8.3 Servire la lista dal Mac all'emulatore
+
+L'emulatore **non** è sulla LAN come la TV: `192.168.1.50` (l'IP del Mac) può non
+essere raggiungibile, e `localhost` dentro l'emulatore è l'emulatore stesso. Si
+usa l'alias riservato **`10.0.2.2`**, che dall'emulatore punta al Mac:
+
+```bash
+mkdir -p ~/fvp-liste && cd ~/fvp-liste
+# qui dentro test.m3u8 con il contenuto di §2.2 (e poi §2.3)
+python3 -m http.server 8080 --bind 0.0.0.0
+
+# dal Mac: la lista risponde
+curl -s http://127.0.0.1:8080/test.m3u8 | head -3
+
+# dall'emulatore: la stessa lista, via alias
+adb shell 'curl -s http://10.0.2.2:8080/test.m3u8 | head -3'
+# se l'immagine non ha curl (comune): adb shell "toybox wget -O - http://10.0.2.2:8080/test.m3u8"
+```
+
+In alternativa, senza server HTTP: `adb reverse tcp:8080 tcp:8080` e usare
+`http://127.0.0.1:8080/test.m3u8` **compilato nell'APK** (l'alias `localhost`
+dell'emulatore inoltra al Mac). Il traffico in chiaro `http://` è già permesso
+dall'app (`network_security_config.xml`).
+
+L'indirizzo va deciso **prima** della build: è compilato in `FVP_M3U_URL` e
+cambia l'identificativo della lista (`m3u_<hash(url)>`). Per questa prova:
+
+```bash
+cd apps/android-tv
+FVP_M3U_URL="http://10.0.2.2:8080/test.m3u8" ./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n it.felixvision.tv/.MainActivity
+```
+
+Se si sceglie `adb reverse`, l'indirizzo è
+`http://127.0.0.1:8080/test.m3u8` e `adb reverse tcp:8080 tcp:8080` va rifatto
+dopo ogni riavvio dell'emulatore (non sopravvive al riavvio del dispositivo).
+
+**Server Xtream**: l'app richiede l'accesso Xtream anche qui. Sulla macchina:
+
+```bash
+npm run mock:xtream:visual        # ascolta su 0.0.0.0:3333
+# nell'app: Server http://10.0.2.2:3333, utente demo, password demo
+```
+
+### 8.4 Guidare l'emulatore con il "telecomando"
+
+- frecce = D-pad, **Invio** = OK, **Esc** = Indietro, **F1** = menu (opzionale);
+- la **pressione lunga** si prova con il tasto **sinistro del mouse tenuto
+  premuto** sulla card, oppure da terminale:
+
+```bash
+adb shell input keyevent 66            # OK
+adb shell input keyevent 4             # Indietro
+adb shell input keyevent 19            # Freccia su (20 giù, 21 sinistra, 22 destra)
+adb shell input swipe 500 500 500 500 900   # "pressione lunga" al centro
+```
+
+Le prove restano quelle di §4 (A–F) e la tabella di §4-E per il telecomando.
+Per la **E10** (testi lunghi) ruotare/scalare l'interfaccia da *Impostazioni ›
+Aspetto* funziona identico.
+
+### 8.5 Simulare una voce nuova (Prova B) e ripetere tutto
+
+```bash
+# 1) la lista è un file: si modifica sul Mac, l'emulatore la rilegge
+$EDITOR ~/fvp-liste/test.m3u8       # aggiungere le due righe di §2.3 in fondo
+
+# 2) forzare la rilettura: Impostazioni › Catalogo › "Aggiorna catalogo"
+#    (oppure, equivalentemente, riavviare l'app dopo un orario 08:30/14:30/18:30/22:30)
+```
+
+Se si vuole scrivere il file senza editor, l'aggiunta è esattamente:
+
+```bash
+cat >> ~/fvp-liste/test.m3u8 <<'LISTA'
+#EXTINF:-1 tvg-id="az-4" tvg-published="779932800" tvg-added="1796601600" group-title="Azione",Azione inserita oggi
+http://10.0.2.2:8080/video/az-4.mp4
+#EXTINF:-1 tvg-id="co-4" tvg-published="1795132800" tvg-added="1796515200" group-title="Commedia",Commedia inserita ieri
+http://10.0.2.2:8080/video/co-4.mp4
+LISTA
+curl -s http://127.0.0.1:8080/test.m3u8 | tail -4
+```
+
+(Le date valgono per una prova fatta **oggi**; con una data diversa rigenerarle
+come in §2.3. I due video non esistono: il player darà errore di rete, atteso e
+irrilevante per ordine e presenze.)
+
+### 8.6 Ripetere la prova dopo il riavvio (Prova D)
+
+```bash
+# riavvio "a caldo" dell'app: la lista arriva dalla copia su disco
+adb shell am force-stop it.felixvision.tv
+adb shell am start -n it.felixvision.tv/.MainActivity
+
+# riavvio "a freddo" dell'emulatore (copia, storico e DataStore restano)
+adb emu kill          # oppure: adb -s emulator-5554 reboot
+emulator -avd fvp-tv -no-snapshot-load &
+adb wait-for-device
+```
+
+Dopo il riavvio rifare §4-D: **NOVITÀ** con le due voci e **Azione** con
+"Ordina: Data" devono tornare **subito**, senza "Aggiorna catalogo". Per
+verificare anche il caso **offline** (D8): fermare il server Python
+(`Ctrl-C`) e riaprire l'app: la copia su disco basta, e la ricostruzione delle
+date non chiede niente alla rete.
+
+Ripetere la prova **da zero** (baseline nuova, come una prima installazione):
+
+```bash
+adb shell pm clear it.felixvision.tv      # azzera TUTTO: si riaccede con demo/demo
+# oppure, solo il necessario:
+adb uninstall it.felixvision.tv
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Per tornare alla lista di **partenza** (8 voci) basta riscrivere §2.2 nel file e
+premere "Aggiorna catalogo".
+
+### 8.7 Leggere lo storico dell'emulatore (i due casi di §5.1)
+
+La build è di **debug**, quindi `run-as` funziona e si vede sia la lettura in
+sola lettura sia il caso corrotto:
+
+```bash
+# elenco dei file dell'app: copia della lista, indice, storico
+adb shell run-as it.felixvision.tv ls -l files
+
+# a) lettura valida: il file NON deve cambiare al riavvio
+adb shell run-as it.felixvision.tv ls -l files/m3u_novelty_*   # data e ora
+adb shell am force-stop it.felixvision.tv
+adb shell am start -n it.felixvision.tv/.MainActivity
+adb shell run-as it.felixvision.tv ls -l files/m3u_novelty_*   # identiche
+
+# b) caso corrotto: si tronca il file e si riapre l'app
+adb shell run-as it.felixvision.tv sh -c 'echo "{\"version\": 1" > files/m3u_novelty_<nome>_<hash>.json'
+adb shell am force-stop it.felixvision.tv
+adb shell am start -n it.felixvision.tv/.MainActivity
+adb shell run-as it.felixvision.tv ls -l files/m3u_novelty_*
+#   → il file originale non c'è più: adesso è m3u_novelty_<nome>_<hash>.json.corrotto
+adb shell run-as it.felixvision.tv cat files/m3u_novelty_<nome>_<hash>.json.corrotto
+```
+
+Atteso nel caso **b**: NOVITÀ vuota e voci senza data (non c'è storico da cui
+ricostruire), il file `.corrotto` conservato, e in **Impostazioni › Account ›
+Liste M3U** la riga "Storico delle date" con "Verifica di nuovo la lista". Dopo
+la verifica la lista riparte dalla conferma della prima lettura ("Crea la base
+di riferimento"): nessuna voce diventa novità.
+
+Nel caso **a** invece il file è intatto e le date ci sono: è la differenza da
+riportare, e corrisponde ai test `all avvio lo storico non viene riscritto` e
+`all avvio con storico illeggibile nessuna data e la copia resta da parte`.
+
+### 8.8 Pulizia (nessun effetto su altro)
+
+```bash
+adb emu kill                                  # spegne l'emulatore
+avdmanager delete avd -n fvp-tv               # elimina l'AVD (1-3 GB)
+rm -rf ~/fvp-liste                            # la lista di prova
+# facoltativo: sdkmanager --uninstall "system-images;android-34;android-tv;arm64-v8a"
+```
+
+L'app installata sulla TV fisica, le liste reali e qualunque release non sono
+toccate da nessuno di questi comandi: l'emulatore è una sandbox separata.
