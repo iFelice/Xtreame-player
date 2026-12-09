@@ -144,9 +144,10 @@ class M3uNoveltyWiringTest {
             ),
         )
 
-        val outcome = service.recordDates(source, service.playlist(source, forceRefresh = true)!!)
+        // La registrazione avviene dentro la lettura riuscita: nessuna seconda
+        // chiamata, altrimenti la voce nuova risulterebbe già in storico.
+        service.playlist(source, forceRefresh = true)
 
-        assertEquals(1, outcome.noveltyIds.size)
         val index = service.datesFor(source)!!
         val catalog = service.catalogFor(source)!!
         val nuovo = catalog.vodStreams.single { index.isNovelty(it.streamId) }
@@ -184,7 +185,7 @@ class M3uNoveltyWiringTest {
             ),
         )
 
-        service.recordDates(source, service.playlist(source, forceRefresh = true)!!)
+        service.playlist(source, forceRefresh = true)
 
         val index = service.datesFor(source)!!
         val catalog = service.catalogFor(source)!!
@@ -211,7 +212,7 @@ class M3uNoveltyWiringTest {
         val before = service.catalogFor(source)!!.vodStreams.map { it.streamId }
         enqueue(body)
 
-        service.recordDates(source, service.playlist(source, forceRefresh = true)!!)
+        service.playlist(source, forceRefresh = true)
 
         assertEquals(before, service.catalogFor(source)!!.vodStreams.map { it.streamId })
     }
@@ -243,7 +244,7 @@ class M3uNoveltyWiringTest {
             ),
         )
 
-        service.recordDates(source, service.playlist(source, forceRefresh = true)!!)
+        service.playlist(source, forceRefresh = true)
 
         val dopo = service.catalogFor(source)!!.vodStreams.map { it.streamId }.toSet()
         // Un identificativo vecchio è sparito e uno nuovo è entrato: nessuna

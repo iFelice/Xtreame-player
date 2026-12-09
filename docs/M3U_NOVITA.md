@@ -57,6 +57,19 @@ di novità.
   risposta parziale o lista vuota sospetta non aggiornano né baseline né
   storico.
 
+### 3.2.1 Baseline e voci comparse dopo
+
+`M3uNoveltyEntry` ha un campo `baseline: Boolean` (predefinito `false`, così i
+file già scritti restano leggibili). È `true` per le voci viste alla prima
+lettura completa e per quelle del riallineamento dopo una prima lettura corta,
+`false` per le voci scoperte in una lettura normale.
+
+Serve perché una voce della baseline ha comunque una data di primo avvistamento
+scritta nello storico, ma **non è comparsa davanti all'utente**: senza il campo,
+data grezza e "comparsa dopo" sarebbero indistinguibili e l'ordinamento
+riceverebbe una data inventata. `M3uDateIndex` legge solo le voci con
+`baseline = false`.
+
 ### 3.3 Identità
 - La chiave resta `M3uLibrary.stableId` (hash del `tvg-id`, altrimenti
   dell'indirizzo): è quella già usata da preferiti, avanzamento e contenuti
@@ -120,13 +133,32 @@ difesa è scrivere `tvg-id` distinti.
 2. **Fatto**: storico (`M3uNoveltyRules` + `M3uNoveltyStore`): baseline solo dopo
    una lettura completa, conferme legate al contenuto, orologio, file corrotto,
    tetto senza potatura. Non è ancora chiamato da nessuna schermata.
-3. Catalogo: `VodStream.added` dalle date.
-4. Dati per Novità: elenco dei recenti M3U accanto a quello Xtream (massimo 120
-   in Film, 60 in Home, ordinati per primo inserimento/avvistamento, **senza**
-   quota per singola lista), filtro dei contenuti protetti.
+3. **Fatto**: `VodStream.added` dalle date. `M3uDateIndex` sceglie la data
+   (pubblicazione → inserimento dichiarato → primo avvistamento dopo la
+   baseline → nessuna); `M3uLibrary.buildCatalog` la scrive in secondi e
+   `M3uSourceService` la usa in `catalogFor` dopo ogni download riuscito. Gli
+   identificativi non cambiano.
+4. **Fatto per i dati**: `M3uNoveltyItems.select` prepara l'elenco dei recenti
+   M3U (massimo 120 in Film, 60 in Home, ordinati per primo
+   inserimento/avvistamento, **senza** quota per singola lista) applicando il
+   filtro dei contenuti protetti **prima** del limite: una voce nascosta non
+   occupa un posto visibile. Non è ancora chiamato da nessuna schermata.
 5. UI: categoria Novità in Film per la sorgente scelta (quando sono le liste M3U,
    tutte le loro categorie e liste), riga separata in Home.
 6. Ordinamento delle categorie M3U con le date, confinato a `FilmSection`.
+
+### 4.1 Come sono collegati i pezzi
+
+- `M3uSourceService.playlist()` chiama `refreshDates` **solo** nel ramo di
+  download riuscito: errori di rete, risposte parziali e conferme in sospeso
+  non toccano lo storico (`M3uNoveltyStore.applyRead` restituisce la decisione
+  e non scrive). Il risultato finisce in `dateIndices` e da lì in `catalogFor`.
+- `recordDates` è pubblico perché è l'unico punto in cui lo storico cambia.
+  `refreshDates` lo chiama in silenzio (`runCatching`): un problema dello
+  storico non deve far fallire il catalogo, che resta usabile con le date
+  dichiarate dalla lista.
+- Senza `M3uNoveltyStore` (test esistenti, liste mai lette) `datesFor` è `null`
+  e il catalogo è identico a prima: nessuna data, nessuna novità.
 
 ## 5. Decisioni ancora aperte
 
