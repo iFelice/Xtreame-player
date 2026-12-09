@@ -258,6 +258,13 @@ fun SettingsScreen(
                     onToggle = { sourceId, enabled -> viewModel.setSourceEnabled(sourceId, enabled) },
                     onMoveUp = { sourceId -> viewModel.moveSource(sourceId, up = true) },
                     onMoveDown = { sourceId -> viewModel.moveSource(sourceId, up = false) },
+                    noveltyRows = state.noveltyRows,
+                    noveltyMessage = state.noveltyMessage,
+                    onConfirmNovelty = { sourceId, fingerprint ->
+                        viewModel.confirmNovelty(sourceId, fingerprint)
+                    },
+                    onAlignNoveltyClock = { sourceId -> viewModel.alignNoveltyClock(sourceId) },
+                    onRecheckNovelty = { sourceId -> viewModel.recheckNovelty(sourceId) },
                 )
             } else {
                 SettingsAccountPage(

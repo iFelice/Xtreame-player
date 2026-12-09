@@ -178,6 +178,18 @@ class M3uNoveltyStore(
         }
     }
 
+    /**
+     * Copia messa da parte di uno storico illeggibile, `null` se non c'è.
+     *
+     * Serve a due cose: dire all'utente che lo storico è stato ritrovato
+     * corrotto (invece di far finta che la lista sia nuova) e conservare il file
+     * originale per l'ispezione. Non si cancella da solo.
+     */
+    fun corruptedCopy(sourceId: String): File? {
+        val file = fileFor(sourceId)
+        return File(file.parentFile, file.name + CORRUPTED_SUFFIX).takeIf { it.exists() }
+    }
+
     /** Notizia da mostrare per una lista, `null` quando lo storico è in ordine. */
     suspend fun notice(sourceId: String): M3uNoveltyNotice? = withContext(io) {
         mutex.withLock {
@@ -189,6 +201,11 @@ class M3uNoveltyStore(
                 state.entries.size >= M3uNoveltyRules.MAX_TRACKED_ENTRIES -> M3uNoveltyNotice.FULL
                 clock.nowMillis() < state.historyUpdatedAtMillis - M3uNoveltyRules.CLOCK_TOLERANCE_MILLIS ->
                     M3uNoveltyNotice.CLOCK_BEHIND
+                // Dopo il riallineamento lo storico non è più bloccato, ma le date
+                // scritte con l'orologio avanti restano nel futuro: vanno dette,
+                // senza toccarle.
+                M3uNoveltyRules.futureDates(state, clock.nowMillis()).isNotEmpty() ->
+                    M3uNoveltyNotice.FUTURE_DATES
                 else -> null
             }
         }
@@ -207,9 +224,14 @@ class M3uNoveltyStore(
         } catch (_: Exception) {
             // Lo storico corrotto non si sovrascrive: si conserva per l'ispezione
             // e si riparte dalla conferma del primo caricamento.
-            runCatching { file.renameTo(File(file.parentFile, file.name + ".corrotto")) }
+            runCatching { file.renameTo(File(file.parentFile, file.name + CORRUPTED_SUFFIX)) }
             null
         }
+    }
+
+    private companion object {
+        /** Suffisso della copia conservata di uno storico illeggibile. */
+        const val CORRUPTED_SUFFIX: String = ".corrotto"
     }
 
     private fun writeLocked(state: M3uNoveltyState) {

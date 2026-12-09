@@ -6,6 +6,7 @@ import it.felixvision.tv.core.Clock
 import java.io.File
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -229,5 +230,33 @@ class M3uNoveltyStoreTest {
 
         assertTrue(text.contains("abc123"))
         assertTrue(!text.contains("http"))
+    }
+
+    @Test
+    fun `un file corrotto viene conservato e si dice che c'e`() = runTest {
+        val dir = tempDir()
+        val store = store(dir)
+        // Storico scritto a mano, illeggibile: non deve essere sovrascritto.
+        val file = store.fileFor(sourceId)
+        file.writeText("{ non è json")
+
+        val state = store.load(sourceId)
+
+        assertNull(state)
+        val copia = store.corruptedCopy(sourceId)
+        assertNotNull("la copia va conservata, non cancellata", copia)
+        assertEquals("{ non è json", copia!!.readText())
+        assertFalse("il file rotto non resta al suo posto", file.exists())
+    }
+
+    @Test
+    fun `senza file corrotto non c'e nessuna copia da mostrare`() = runTest {
+        val store = store()
+
+        assertNull(store.corruptedCopy(sourceId))
+
+        store.applyRead(sourceId, ids(5))
+
+        assertNull(store.corruptedCopy(sourceId))
     }
 }

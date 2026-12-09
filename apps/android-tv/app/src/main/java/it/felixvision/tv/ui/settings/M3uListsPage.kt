@@ -78,6 +78,11 @@ internal fun M3uListsPage(
     onToggle: (String, Boolean) -> Unit = { _, _ -> },
     onMoveUp: (String) -> Unit = {},
     onMoveDown: (String) -> Unit = {},
+    noveltyRows: List<M3uNoveltyRow> = emptyList(),
+    noveltyMessage: String? = null,
+    onConfirmNovelty: (String, String) -> Unit = { _, _ -> },
+    onAlignNoveltyClock: (String) -> Unit = {},
+    onRecheckNovelty: (String) -> Unit = {},
 ) {
     BackHandler { onBack() }
 
@@ -203,6 +208,49 @@ internal fun M3uListsPage(
         }
     }
 
+    // Pannello "Storico delle date": compare solo quando c'è qualcosa da
+    // chiedere, così la pagina resta la stessa quando va tutto bene.
+    if (noveltyRows.isNotEmpty()) {
+        item(key = "novelty_header") {
+            Column(verticalArrangement = Arrangement.spacedBy(scale.dp(4f))) {
+                Text(
+                    text = M3uNoveltyPanel.SECTION_TITLE,
+                    color = FvpColors.TextPrimary,
+                    fontSize = scale.sp(18f),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("settings_m3u_novelty_title"),
+                )
+                Text(
+                    text = M3uNoveltyPanel.SECTION_NOTE,
+                    color = FvpColors.TextSecondary,
+                    fontSize = scale.settingsRowText,
+                )
+                if (noveltyMessage != null) {
+                    Text(
+                        text = noveltyMessage,
+                        color = FvpColors.TextPrimary,
+                        fontSize = scale.settingsRowText,
+                        modifier = Modifier.testTag("settings_m3u_novelty_message"),
+                    )
+                }
+            }
+        }
+        items(noveltyRows, key = { "novelty_${it.sourceId}" }) { row ->
+            M3uNoveltyRowCard(
+                row = row,
+                scale = scale,
+                onConfirm = { fingerprint -> onConfirmNovelty(row.sourceId, fingerprint) },
+                onSecondary = {
+                    if (row.secondaryLabel == M3uNoveltyPanel.ALIGN_CLOCK) {
+                        onAlignNoveltyClock(row.sourceId)
+                    } else {
+                        onRecheckNovelty(row.sourceId)
+                    }
+                },
+            )
+        }
+    }
+
     val menuSource = menuFor?.let { id -> lists.firstOrNull { it.id == id } }
     if (menuSource != null) {
         M3uMoveDialog(
@@ -223,6 +271,69 @@ internal fun M3uListsPage(
             },
             onDismiss = { menuFor = null },
         )
+    }
+}
+
+/**
+ * Una riga del pannello: cosa ferma lo storico, cosa succederà **prima** di
+ * confermare e le due azioni disponibili. Le azioni sono pulsanti veri (non il
+ * tocco della riga), così un OK distratto sulla riga non conferma niente.
+ */
+@Composable
+private fun M3uNoveltyRowCard(
+    row: M3uNoveltyRow,
+    scale: UiScale,
+    onConfirm: (String) -> Unit,
+    onSecondary: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fvpGlassPanel(scale, 12f)
+            .padding(horizontal = scale.dp(16f), vertical = scale.dp(10f))
+            .testTag("settings_m3u_novelty_row_${row.sourceId}"),
+        verticalArrangement = Arrangement.spacedBy(scale.dp(6f)),
+    ) {
+        Text(
+            text = row.title,
+            color = FvpColors.TextPrimary,
+            fontSize = scale.settingsRowText,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.testTag("settings_m3u_novelty_name_${row.sourceId}"),
+        )
+        Text(
+            text = row.status,
+            color = FvpColors.TextSecondary,
+            fontSize = scale.settingsRowText,
+            modifier = Modifier.testTag("settings_m3u_novelty_status_${row.sourceId}"),
+        )
+        if (row.preview != null) {
+            Text(
+                text = row.preview,
+                color = FvpColors.TextPrimary,
+                fontSize = scale.settingsRowText,
+                modifier = Modifier.testTag("settings_m3u_novelty_preview_${row.sourceId}"),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(scale.dp(8f))) {
+            val fingerprint = row.fingerprint
+            if (row.confirmLabel != null && fingerprint != null) {
+                FvpPrimaryButton(
+                    text = row.confirmLabel,
+                    onClick = { onConfirm(fingerprint) },
+                    scale = scale,
+                    modifier = Modifier.testTag("settings_m3u_novelty_confirm_${row.sourceId}"),
+                )
+            }
+            if (row.secondaryLabel != null) {
+                FvpSecondaryButton(
+                    text = row.secondaryLabel,
+                    onClick = onSecondary,
+                    scale = scale,
+                    modifier = Modifier.testTag("settings_m3u_novelty_secondary_${row.sourceId}"),
+                )
+            }
+        }
     }
 }
 

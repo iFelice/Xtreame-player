@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import it.felixvision.tv.data.m3u.M3uCache
 import it.felixvision.tv.data.m3u.M3uClient
 import it.felixvision.tv.data.m3u.M3uIndexCache
+import it.felixvision.tv.core.Clock
+import it.felixvision.tv.data.m3u.M3uNoveltyAction
 import it.felixvision.tv.data.m3u.M3uNoveltyStore
 import it.felixvision.tv.data.m3u.M3uNoveltyNotice
 import java.io.File
@@ -326,5 +328,121 @@ class M3uNoveltyWiringTest {
         assertFalse(service.catalogFor(source)!!.vodStreams.any { service.datesFor(source)!!.isNovelty(it.streamId) })
     }
 
+    @Test
+    fun `una prima lettura corta chiede la conferma e non scrive lo storico`() = runBlocking {
+        val service = service()
+        val source = source()
+        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE))
+
+        service.playlist(source)
+
+        val review = service.noveltyReview(source)!!
+        assertEquals(M3uNoveltyNotice.FIRST_READ_CONFIRMATION, review.notice)
+        assertEquals("la baseline non crea novità", 0, review.entering)
+        // La proposta è in sospeso: nessuna voce è entrata nella storia.
+        val state = M3uNoveltyStore(dir = directory).load(source.id)
+        assertTrue("nessuna baseline senza conferma", state!!.entries.isEmpty())
+        assertTrue(state.awaitingFirstRead)
+    }
+
+    @Test
+    fun `confermare la prima lettura corta crea la base e nessuna novita`() = runBlocking {
+        val service = service()
+        val source = source()
+        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE))
+        service.playlist(source)
+        val review = service.noveltyReview(source)!!
+
+        val action = service.confirmNovelty(source, review.fingerprint)
+
+        assertEquals(M3uNoveltyAction.Applied(0), action)
+        assertNull("niente da chiedere dopo la conferma", service.noveltyReview(source))
+        // Nessuna voce diventa una novità: la lista è la nuova base di riferimento.
+        assertTrue(service.catalogFor(source)!!.vodStreams.none { service.datesFor(source)!!.isNovelty(it.streamId) })
+    }
+
+    @Test
+    fun `una conferma su un contenuto cambiato non si applica e chiede una nuova verifica`() = runBlocking {
+        val service = service()
+        val source = source()
+        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE))
+        service.playlist(source)
+        val fingerprint = service.noveltyReview(source)!!.fingerprint
+        // La lista cambia mentre il pannello è aperto.
+        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE))
+        service.playlist(source, forceRefresh = true)
+
+        val action = service.confirmNovelty(source, fingerprint)
+
+        assertEquals(M3uNoveltyAction.Stale, action)
+        // La verifica nuova riguarda il contenuto nuovo: tre voci.
+        assertEquals(3, service.noveltyReview(source)!!.total)
+    }
+
+    @Test
+    fun `la riduzione sospetta offre la conferma e dice quante voci entrano`() = runBlocking {
+        val service = service()
+        val source = source()
+        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE, ITEM_QUATTRO, SRC_QUATTRO))
+        service.playlist(source)
+        // La lista si riduce a una voce mai vista: riduzione voluta o lettura a metà.
+        enqueue(list(ITEM_NUOVO, SRC_NUOVO))
+
+        service.playlist(source, forceRefresh = true)
+
+        val review = service.noveltyReview(source)!!
+        assertEquals(M3uNoveltyNotice.REDUCTION_CONFIRMATION, review.notice)
+        assertEquals(4, review.known)
+        assertEquals(1, review.entering)
+        assertEquals("le altre restano nello storico, non spariscono", 4, review.missing)
+    }
+
+    @Test
+    fun `riallineare l orologio registra le voci nuove e lascia le date future com erano`() = runBlocking {
+        val service = service()
+        val source = source()
+        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE))
+        service.playlist(source)
+        // Storico scritto con un orologio avanti: le date salvate sono nel futuro.
+        val store = M3uNoveltyStore(dir = directory)
+        val known = store.load(source.id)!!.entries.map { it.id }
+        val future = System.currentTimeMillis() + 3_600_000L
+        M3uNoveltyStore(dir = directory, clock = Clock { future }).applyRead(source.id, known)
+        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE, ITEM_QUATTRO, SRC_QUATTRO))
+        service.playlist(source, forceRefresh = true)
+
+        val blocked = service.noveltyReview(source)!!
+        assertEquals(M3uNoveltyNotice.CLOCK_BEHIND, blocked.notice)
+        assertEquals("solo la voce nuova può entrare", 1, blocked.unseen)
+        assertEquals(3, blocked.futureDates)
+
+        val action = service.alignNoveltyClock(source)
+
+        assertEquals(M3uNoveltyAction.Applied(1), action)
+        val after = service.noveltyReview(source)!!
+        // Sbloccato, ma le date scritte male restano lì: solo un avviso.
+        assertEquals(M3uNoveltyNotice.FUTURE_DATES, after.notice)
+        assertEquals(3, after.futureDates)
+        assertFalse("niente da confermare", after.awaitingConfirmation)
+        val stored = M3uNoveltyStore(dir = directory).load(source.id)!!
+        assertTrue(
+            "le voci salvate con l'orologio avanti restano nel futuro, non vengono arretrate",
+            stored.entries.any { it.lastSeenAtMillis > System.currentTimeMillis() + 60_000L },
+        )
+    }
+
     private fun nowSeconds(): Long = System.currentTimeMillis() / 1000L
+
+    private companion object {
+        const val ITEM_UNO = "#EXTINF:-1 tvg-id=\"uno\",Uno"
+        const val SRC_UNO = "http://server.esempio/uno.mp4"
+        const val ITEM_DUE = "#EXTINF:-1 tvg-id=\"due\",Due"
+        const val SRC_DUE = "http://server.esempio/due.mp4"
+        const val ITEM_TRE = "#EXTINF:-1 tvg-id=\"tre\",Tre"
+        const val SRC_TRE = "http://server.esempio/tre.mp4"
+        const val ITEM_QUATTRO = "#EXTINF:-1 tvg-id=\"quattro\",Quattro"
+        const val SRC_QUATTRO = "http://server.esempio/quattro.mp4"
+        const val ITEM_NUOVO = "#EXTINF:-1 tvg-id=\"nuovo\",Nuovo"
+        const val SRC_NUOVO = "http://server.esempio/nuovo.mp4"
+    }
 }

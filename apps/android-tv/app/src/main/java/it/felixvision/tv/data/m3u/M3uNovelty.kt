@@ -140,6 +140,13 @@ enum class M3uNoveltyNotice {
     /** Orologio della TV indietro: nessuna scrittura. */
     CLOCK_BEHIND,
 
+    /**
+     * Storico non più bloccato, ma con date registrate da un orologio avanti che
+     * restano nel futuro. Non si correggono: si segnalano finché il tempo non le
+     * raggiunge.
+     */
+    FUTURE_DATES,
+
     /** Lo storico è illeggibile: serve un nuovo primo caricamento confermato. */
     UNREADABLE,
 }
@@ -366,7 +373,13 @@ object M3uNoveltyRules {
                     "nuove. Lo storico non viene potato.",
             )
         }
-        return ReadDecision.Apply(applyRead(state, current, novelty, nowMillis), novelty)
+        val aligned = applyRead(state, current, novelty, nowMillis)
+        // Il riallineamento esiste per togliere di mezzo l'ora sbagliata: il
+        // riferimento passa all'ora corretta, altrimenti ogni lettura successiva
+        // resterebbe ferma dallo stesso controllo e la lista non si sbloccherebbe
+        // mai. Le date delle voci non si toccano: quelle nel futuro restano
+        // segnalate finché l'orologio non le raggiunge.
+        return ReadDecision.Apply(aligned.copy(historyUpdatedAtMillis = nowMillis), novelty)
     }
 
     /**

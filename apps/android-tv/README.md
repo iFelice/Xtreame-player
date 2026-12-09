@@ -256,6 +256,31 @@ Regole delle posizioni:
    torna **in coda alle accese**;
 5. se una lista sparisce dall'indice, le posizioni si **ricompattano** subito.
 
+#### Storico delle date: le conferme si risolvono in questa pagina
+
+Lo storico delle date di ogni lista non si aggiorna da solo quando la lettura è
+dubbia. In fondo alla pagina **Liste M3U** compare la sezione **"Storico delle
+date"**, una riga per le liste che aspettano una risposta (quando va tutto bene
+la sezione non c'è). Ogni riga dice cosa ferma lo storico e **cosa succederà
+prima della conferma**:
+
+- **prima lettura corta**: "Crea la base di riferimento" — le voci diventano la
+  base e nessuna entra in Novità;
+- **riduzione sospetta**: "Conferma la riduzione" — le voci mai viste entrano in
+  Novità, le note restano nello storico come sparite;
+- **orologio indietro**: "Riallinea all'ora della TV" — lo storico riparte, le
+  date salvate che risultano nel futuro restano segnalate e non si correggono;
+- **storico pieno**: nessuna azione, niente viene scritto e niente viene potato;
+- **file corrotto**: il file viene messo da parte (non cancellato) e la lista
+  riparte dalla conferma della prima lettura;
+- **date nel futuro** dopo il riallineamento: solo un avviso, lo storico continua
+  ad aggiornarsi.
+
+La conferma è legata al **contenuto esaminato**: se la lista cambia mentre la
+pagina è aperta, la conferma non si applica e la verifica viene rifatta. Ignorare
+un avviso non cancella niente: quella lista semplicemente smette di guadagnare
+voci nuove finché non si conferma.
+
 L'ordine delle liste è l'ordine del catalogo: nella voce "Liste M3U" di Film le
 categorie compaiono nell'ordine di prima comparsa scorrendo le liste, e dentro
 una categoria le voci seguono l'ordine delle liste e poi quello del file.

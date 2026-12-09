@@ -38,6 +38,8 @@ import it.felixvision.tv.data.update.UpdateChecker
 import it.felixvision.tv.data.update.UpdateClient
 import it.felixvision.tv.data.update.UpdateInstaller
 import it.felixvision.tv.data.update.apkFileForVersion
+import it.felixvision.tv.data.m3u.M3uNoveltyAction
+import it.felixvision.tv.data.m3u.M3uNoveltyNotice
 import it.felixvision.tv.data.xtream.LoginResult
 import it.felixvision.tv.data.xtream.ServerAddress
 import it.felixvision.tv.data.xtream.ServerInput
@@ -132,6 +134,13 @@ data class SettingsUiState(
      * quelle svuotate. La card mostra quante sono, la pagina le elenca.
      */
     val logEntries: List<IssueEntry> = emptyList(),
+    /**
+     * Righe del pannello "Storico delle date": una per lista il cui storico è
+     * fermo in attesa di una decisione. Vuota quando va tutto bene.
+     */
+    val noveltyRows: List<M3uNoveltyRow> = emptyList(),
+    /** Esito dell'ultima azione sulla verifica, da mostrare per un momento. */
+    val noveltyMessage: String? = null,
 ) {
     val isDownloadingUpdate: Boolean
         get() = updateStatus is AppUpdateStatus.Downloading
@@ -693,6 +702,80 @@ class SettingsViewModel(
         val errors = container.m3uSourceService.errorRows(sources)
         val listsVisible = container.sourceRepository.listsVisible()
         _ui.update { it.copy(sources = sources, m3uErrors = errors, listsVisible = listsVisible) }
+        refreshNoveltyRows()
+    }
+
+    /**
+     * Rilegge lo stato dello storico di ogni lista e riempie il pannello.
+     * Volutamente passivo: legge la copia in memoria o su disco, non scarica.
+     */
+    private suspend fun refreshNoveltyRows() {
+        val sources = runCatching { container.sourceRepository.sources() }.getOrDefault(emptyList())
+        val names = Sources.displayNames(sources)
+        val rows = Sources.m3uPageOrder(sources).mapNotNull { source ->
+            val review = runCatching { container.m3uSourceService.noveltyReview(source) }.getOrNull()
+            M3uNoveltyPanel.row(
+                sourceId = source.id,
+                label = source.label,
+                name = names[source.id] ?: Sources.typeName(source.type),
+                review = review,
+            )
+        }
+        _ui.update { it.copy(noveltyRows = rows) }
+    }
+
+    /** Conferma la lettura esaminata: vale solo per il contenuto con quell'impronta. */
+    fun confirmNovelty(sourceId: String, fingerprint: String) {
+        val source = _ui.value.sources.firstOrNull { it.id == sourceId } ?: return
+        viewModelScope.launch {
+            // Si ricontrolla il contenuto: la lista può essere cambiata mentre il
+            // pannello era aperto.
+            // `forceRefresh = false`: se la copia in memoria non è scaduta arriva
+            // quella (il pannello l'ha vista), così una conferma appena proposta
+            // non risulta scaduta solo perché il pannello ha riaperto la lista.
+            runCatching { container.m3uSourceService.playlist(source) }
+            val action = runCatching {
+                container.m3uSourceService.confirmNovelty(source, fingerprint)
+            }.getOrElse { M3uNoveltyAction.Unavailable(it.message.orEmpty()) }
+            _ui.update { it.copy(noveltyMessage = noveltyActionText(action)) }
+            refreshNoveltyRows()
+        }
+    }
+
+    /** Riallinea lo storico dopo la correzione dell'ora, senza riscrivere le date. */
+    fun alignNoveltyClock(sourceId: String) {
+        val source = _ui.value.sources.firstOrNull { it.id == sourceId } ?: return
+        viewModelScope.launch {
+            val action = runCatching {
+                container.m3uSourceService.alignNoveltyClock(source)
+            }.getOrElse { M3uNoveltyAction.Unavailable(it.message.orEmpty()) }
+            _ui.update { it.copy(noveltyMessage = noveltyActionText(action)) }
+            refreshNoveltyRows()
+        }
+    }
+
+    /** Riscarica la lista e rifà la verifica: è l'unico modo per cambiare l'impronta. */
+    fun recheckNovelty(sourceId: String) {
+        val source = _ui.value.sources.firstOrNull { it.id == sourceId } ?: return
+        viewModelScope.launch {
+            runCatching { container.m3uSourceService.playlist(source, forceRefresh = true) }
+            _ui.update { it.copy(noveltyMessage = M3uNoveltyPanel.RECHECK_DONE) }
+            refreshNoveltyRows()
+        }
+    }
+
+    private fun noveltyActionText(action: M3uNoveltyAction): String = when (action) {
+        is M3uNoveltyAction.Applied ->
+            if (action.entering == 0) {
+                "Fatto: lo storico è aggiornato, nessuna voce entra in Novità."
+            } else {
+                "Fatto: lo storico è aggiornato, ${action.entering} voci entrano in Novità."
+            }
+        M3uNoveltyAction.Stale -> "La lista è cambiata: la verifica è stata rifatta, riguarda la nuova proposta."
+        M3uNoveltyAction.NothingPending -> "Non c'è più niente da confermare."
+        M3uNoveltyAction.Full -> "Storico pieno: non è stato scritto niente, nessuna voce rimossa."
+        is M3uNoveltyAction.Unavailable ->
+            if (action.reason.isBlank()) "Azione non disponibile adesso." else "Azione non disponibile: ${action.reason}."
     }
 
     /**

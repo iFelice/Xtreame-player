@@ -126,6 +126,41 @@ difesa è scrivere `tvg-id` distinti.
 - OK su una voce M3U avvia il player direttamente, come oggi.
 - Le voci non escono dalle loro categorie: Novità è una vista in più.
 
+### 3.4.1 Dove si risolvono le conferme
+
+Le conferme si risolvono in **Impostazioni › Account › Liste M3U**, dove c'è già
+l'elenco delle liste: in fondo alla pagina compare la sezione **"Storico delle
+date"**, solo quando almeno una lista ha qualcosa da chiedere. Ogni riga dice
+cosa ferma lo storico, **cosa succederà prima della conferma** (con i numeri:
+quante voci entrano in Novità, quante restano come "sparite", quante date sono
+nel futuro) e offre solo le azioni che portano da qualche parte:
+
+| Stato | Azione offerta | Cosa succede |
+|---|---|---|
+| Prima lettura corta | "Crea la base di riferimento" | Le voci diventano la base: **nessuna** entra in Novità |
+| Riduzione sospetta | "Conferma la riduzione" | Le voci mai viste entrano in Novità, le note restano nello storico come sparite |
+| Orologio indietro | "Riallinea all'ora della TV" | Lo storico si sblocca; le date nel futuro **non** si toccano |
+| Storico pieno | nessuna | Niente viene scritto, niente viene potato |
+| File corrotto | "Verifica di nuovo la lista" | La copia rotta resta accanto a quella nuova; la lista riparte dalla conferma della prima lettura |
+| Date nel futuro (sbloccato) | nessuna | Solo un avviso: spariranno quando l'orologio le raggiungerà |
+
+Regole che il pannello non viola mai:
+
+- la conferma è legata all'**impronta** del contenuto esaminato: se la lista
+  cambia mentre il pannello è aperto, la conferma non si applica e la verifica
+  viene rifatta (l'azione dice "La lista è cambiata: la verifica è stata
+  rifatta");
+- **niente cancellazioni**: lo storico non si svuota e le voci sparite restano
+  registrate, quindi se tornano non diventano nuove;
+- **nessuna associazione automatica**: le azioni non uniscono voci con
+  identificativi diversi, né usano titoli o percorsi degli indirizzi.
+
+Se l'utente **ignora** l'avviso non succede niente di distruttivo: lo storico
+resta fermo com'è, la lista continua a comparire nel catalogo con le date
+dichiarate e le voci già note, e nessuna data viene inventata. L'unico effetto è
+che quella lista smette di guadagnare voci nuove finché la conferma non arriva;
+la riga resta lì, quindi il problema non sparisce da solo.
+
 ## 4. Piano a passi
 
 1. **Fatto**: `M3uDates` (lettura e regole delle date), due campi su `M3uEntry`,
@@ -143,9 +178,13 @@ difesa è scrivere `tvg-id` distinti.
    inserimento/avvistamento, **senza** quota per singola lista) applicando il
    filtro dei contenuti protetti **prima** del limite: una voce nascosta non
    occupa un posto visibile. Non è ancora chiamato da nessuna schermata.
-5. UI: categoria Novità in Film per la sorgente scelta (quando sono le liste M3U,
+5. **Fatto**: pannello "Storico delle date" in Impostazioni › Liste M3U per
+   prima lettura corta, riduzione sospetta, orologio indietro, storico pieno e
+   file corrotto, con l'effetto scritto prima della conferma. La categoria e la
+   riga Novità restano spente.
+6. UI: categoria Novità in Film per la sorgente scelta (quando sono le liste M3U,
    tutte le loro categorie e liste), riga separata in Home.
-6. Ordinamento delle categorie M3U con le date, confinato a `FilmSection`.
+7. Ordinamento delle categorie M3U con le date, confinato a `FilmSection`.
 
 ### 4.1 Come sono collegati i pezzi
 
@@ -167,10 +206,9 @@ difesa è scrivere `tvg-id` distinti.
   se restano locali, una reinstallazione ricrea la baseline senza segnare nulla
   come nuovo. Va progettata in una fase separata, con compatibilità e ripristino;
   per ora il backup **non** è toccato.
-- **Dove mostrare le conferme**: le tre conferme (prima lettura corta, riduzione
-  sospetta, riallineamento dell'orologio) hanno bisogno di una schermata. Oggi
-  `M3uNoveltyStore` espone `notice()` e le anteprime; il posto naturale è la
-  pagina Liste M3U, da decidere insieme al passo UI.
+- **Conferme**: risolte in Impostazioni › Liste M3U (vedi 3.4.1). Resta aperto
+  se una conferma in sospeso debba comparire anche nel Log dei problemi
+  permanenti, così si vede senza aprire la pagina.
 - **Tetto dello storico superato**: resta "non scrivere e segnalare". Manca la
   decisione su cosa offrire all'utente (per esempio alzare il tetto o dire quali
   liste lo superano).

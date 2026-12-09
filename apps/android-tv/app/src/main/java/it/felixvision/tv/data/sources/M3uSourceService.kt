@@ -16,9 +16,13 @@ import it.felixvision.tv.data.m3u.M3uIndexResult
 import it.felixvision.tv.data.m3u.M3uLibrary
 import it.felixvision.tv.data.m3u.M3uPlaybackTarget
 import it.felixvision.tv.data.m3u.M3uPlaylist
+import it.felixvision.tv.data.m3u.ConfirmDecision
+import it.felixvision.tv.data.m3u.M3uNoveltyAction
+import it.felixvision.tv.data.m3u.M3uNoveltyReview
+import it.felixvision.tv.data.m3u.M3uNoveltyReviews
 import it.felixvision.tv.data.m3u.M3uNoveltyRules
-import it.felixvision.tv.data.m3u.ReadDecision
 import it.felixvision.tv.data.m3u.M3uNoveltyStore
+import it.felixvision.tv.data.m3u.ReadDecision
 import it.felixvision.tv.data.m3u.M3uRefreshSchedule
 import it.felixvision.tv.data.m3u.M3uTextResult
 import java.util.concurrent.ConcurrentHashMap
@@ -308,6 +312,94 @@ class M3uSourceService(
     fun forgetDates(sourceId: String) {
         if (sourceId !in _dateIndices.value) return
         _dateIndices.value = _dateIndices.value - sourceId
+    }
+
+    // ---------------------------------------------------------------- verifiche
+    //
+    // Quando lo storico non può accettare una lettura resta fermo e aspetta una
+    // decisione. Le tre azioni qui sotto sono l'unico modo per sbloccarlo: la
+    // conferma vale **solo** per il contenuto esaminato (impronta), non tocca
+    // l'identità delle voci e non cancella niente.
+
+    /**
+     * Cosa chiede lo storico di questa lista, `null` se non c'è niente da
+     * chiedere. Non scrive e non scarica: legge lo storico e la copia in memoria.
+     */
+    suspend fun noveltyReview(source: Source): M3uNoveltyReview? {
+        val store = noveltyStore ?: return null
+        val entries = noveltyEntries(source) ?: return null
+        val ids = M3uDateIndex.localIds(entries).map { SourceIds.scoped(source.id, it) }
+        val state = store.load(source.id)
+        return M3uNoveltyReviews.review(
+            state = state,
+            entryIds = ids,
+            nowMillis = clock.nowMillis(),
+            corrupted = state == null && store.corruptedCopy(source.id) != null,
+        )
+    }
+
+    /**
+     * Conferma la lettura esaminata. Se la lista è cambiata dopo la verifica lo
+     * storico resta com'è e la conferma va rifatta ([M3uNoveltyAction.Stale]).
+     */
+    suspend fun confirmNovelty(source: Source, fingerprint: String): M3uNoveltyAction {
+        val store = noveltyStore ?: return M3uNoveltyAction.Unavailable("storico non disponibile")
+        val entries = noveltyEntries(source)
+            ?: return M3uNoveltyAction.Unavailable("nessuna lista in memoria")
+        val ids = M3uDateIndex.localIds(entries).map { SourceIds.scoped(source.id, it) }
+        val decision = store.confirm(source.id, ids, fingerprint)
+        return finishAction(
+            source = source,
+            action = when (decision) {
+                is ConfirmDecision.Applied -> M3uNoveltyAction.Applied(decision.noveltyIds.size)
+                is ConfirmDecision.Stale -> M3uNoveltyAction.Stale
+                is ConfirmDecision.Full -> M3uNoveltyAction.Full
+            },
+        )
+    }
+
+    /**
+     * Riallinea lo storico dopo la correzione dell'ora: nessuna data già scritta
+     * viene modificata, le voci mai viste entrano come novità con l'ora attuale.
+     */
+    suspend fun alignNoveltyClock(source: Source): M3uNoveltyAction {
+        val store = noveltyStore ?: return M3uNoveltyAction.Unavailable("storico non disponibile")
+        val entries = noveltyEntries(source)
+            ?: return M3uNoveltyAction.Unavailable("nessuna lista in memoria")
+        val ids = M3uDateIndex.localIds(entries).map { SourceIds.scoped(source.id, it) }
+        return finishAction(
+            source = source,
+            action = when (val decision = store.alignClock(source.id, ids)) {
+                is ReadDecision.Apply -> M3uNoveltyAction.Applied(decision.noveltyIds.size)
+                is ReadDecision.Rejected -> M3uNoveltyAction.Full
+                else -> M3uNoveltyAction.NothingPending
+            },
+        )
+    }
+
+    /**
+     * Voci della lista per le azioni sullo storico: prima la copia in memoria,
+     * poi quella su disco. Il pannello non deve scaricare la lista solo per
+     * sapere se c'è una conferma; se la copia su disco è vecchia, la conferma
+     * risulta scaduta e la verifica viene rifatta, che è il comportamento giusto.
+     */
+    private suspend fun noveltyEntries(source: Source): List<M3uEntry>? =
+        playlists.value[source.id]?.entries
+            ?: runCatching { cache.load(source.id) }.getOrNull()?.entries
+
+    /** Dopo un'azione applicata l'indice va ricostruito, altrimenti resta vecchio. */
+    private suspend fun finishAction(source: Source, action: M3uNoveltyAction): M3uNoveltyAction {
+        val entries = noveltyEntries(source) ?: return action
+        val store = noveltyStore ?: return action
+        val state = store.load(source.id)
+        val index = M3uDateIndex(
+            sourceId = source.id,
+            entries = entries,
+            state = state,
+            nowSeconds = clock.nowMillis() / 1000L,
+        )
+        mutex.withLock { _dateIndices.value = _dateIndices.value + (source.id to index) }
+        return action
     }
 
     /** Voci della lista già scaricata, `null` se non c'è una copia. */
