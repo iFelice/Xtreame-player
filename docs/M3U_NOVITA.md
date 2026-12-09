@@ -235,4 +235,6 @@ la riga resta lì, quindi il problema non sparisce da solo.
   decisione su cosa offrire all'utente (per esempio alzare il tetto o dire quali
   liste lo superano).
 - **TestScript**: il formato è congelato qui e nel README; le liste di prova
-  vanno aggiornate in un passo separato, quando richiesto.
+  vanno aggiornate in un passo separato, quando richiesto. La prova manuale su
+  TV (lista di test con date, baseline, ordine categoria/Novità, riavvio,
+  telecomando) è descritta in `docs/M3U_NOVITA_PROVA_TV.md`.
