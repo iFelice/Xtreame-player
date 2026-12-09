@@ -329,7 +329,7 @@ class M3uColdStartSourcesTest {
         // Arriva la prima riga, poi il file si interrompe a metà di un URL.
         server.enqueue(
             MockResponse().setResponseCode(200)
-                .setBody("# elenco\nhttp://server.esempio:8080/nuova.m3u8\nhttp://server.ese"),
+                .setBody("# elenco\nhttp://server.esempio:8080/nuova.m3u8\nsegue"),
         )
         val registry = M3uUrlRegistry(listOf(index))
 

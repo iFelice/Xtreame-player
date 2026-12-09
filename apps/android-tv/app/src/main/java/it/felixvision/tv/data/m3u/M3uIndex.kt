@@ -79,9 +79,6 @@ object M3uIndex {
     private const val BOM = '\uFEFF'
     private const val PLAYLIST_HEADER = "#EXTM3U"
 
-    /** Lunghezza massima del nome di un ospite (un IPv6 può essere più corto). */
-    private const val HOST_MAX = 253
-
     /** Vero quando il testo è una lista M3U e non un indice. */
     fun looksLikePlaylist(text: String): Boolean =
         text.removePrefix(BOM.toString())
@@ -133,24 +130,19 @@ object M3uIndex {
     }
 
     /**
-     * Indirizzo http/https **utilizzabile**: schema, un ospite con un punto (o
-     * `localhost`) e niente spazi. Serve a distinguere una riga vera da un
-     * residuo di un file scaricato a metà: `http://server.ese` comincia come un
-     * indirizzo ma non è una lista, e trattarlo come tale significava tenere una
-     * sorgente inesistente fra le liste.
+     * Indirizzo http/https: serve solo a riconoscere una **riga rotta** (un
+     * residuo di file scaricato a metà, una pagina d'errore), non a validare
+     * l'indirizzo.
+     *
+     * Limite dichiarato: un URL troncato che resta sintatticamente valido —
+     * `http://server.ese` è un ospite legittimo — non si riconosce dal testo.
+     * Per quel caso c'è la guardia sul **numero** delle liste
+     * ([M3uIndexIntegrity]): se l'elenco rimpicciolisce di colpo non si
+     * sostituisce niente.
      */
     private fun isAbsoluteHttpUrl(value: String): Boolean {
         val lower = value.lowercase()
         if (value.any { it.isWhitespace() }) return false
-        val rest = when {
-            lower.startsWith("http://") -> value.substring(7)
-            lower.startsWith("https://") -> value.substring(8)
-            else -> return false
-        }
-        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
-        if (authority.isEmpty()) return false
-        val host = authority.substringAfter('@').substringBefore(':')
-        if (host.isEmpty() || host.length > HOST_MAX) return false
-        return host == "localhost" || host.contains('.')
+        return lower.startsWith("http://") || lower.startsWith("https://")
     }
 }

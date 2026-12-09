@@ -250,6 +250,16 @@ Ora la regola è a più livelli:
 | indirizzi validi + una riga rotta | `Success(complete = false)`, `TRUNCATED` | gli indirizzi valgono, la risposta **non** conta come intera |
 | elenco raggiungibile che rimpicciolisce | riga d'errore "sembra incompleto" | restano tutte |
 
+**Limite dichiarato del riconoscimento**: una riga si conta come rotta solo se
+non comincia con `http://`/`https://` o contiene spazi. Un URL **troncato che
+resta sintatticamente valido** — `http://server.ese` è un ospite legittimo, e
+anche `http://server.esempio:8080/lista` è un URL completo — non si riconosce in
+nessun modo dal testo. Per questo la difesa vera è la guardia sul **numero**:
+se l'elenco rimpicciolisce di colpo, niente viene sostituito. Il caso
+"indice troncato" coperto dai test è quindi quello con una riga evidentemente
+rotta; il troncamento "silenzioso" lo assorbe `M3uIndexIntegrity`, e una
+rimozione vera si vede alla seconda lettura.
+
 La regola dell'elenco effettivo è **una sola** (`M3uSourceService.prepare`):
 finché non è tutto pulito — ogni voce ha risposto e nessun elenco è sospetto —
 non sparisce niente; vale l'elenco letto solo quando tutte le condizioni tengono.
