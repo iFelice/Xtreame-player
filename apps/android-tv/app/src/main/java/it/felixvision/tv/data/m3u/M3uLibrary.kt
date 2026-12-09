@@ -192,7 +192,10 @@ object M3uLibrary {
         return extension.takeIf { it in CONTAINER_EXTENSIONS }
     }
 
-    /** Hash esadecimale troncato: stabile tra dispositivi e versioni. */
+    /**
+     * Hash esadecimale troncato (SHA-256, 8 byte): stabile tra dispositivi e
+     * versioni.
+     */
     private fun hash(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         val chars = CharArray(HASH_BYTES * 2)
