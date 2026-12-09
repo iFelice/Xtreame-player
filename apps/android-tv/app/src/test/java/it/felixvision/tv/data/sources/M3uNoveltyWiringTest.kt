@@ -6,7 +6,10 @@ import it.felixvision.tv.data.m3u.M3uCache
 import it.felixvision.tv.data.m3u.M3uClient
 import it.felixvision.tv.data.m3u.M3uIndexCache
 import it.felixvision.tv.core.Clock
+import it.felixvision.tv.data.m3u.M3uDateIndex
 import it.felixvision.tv.data.m3u.M3uNoveltyAction
+import it.felixvision.tv.data.m3u.M3uParseResult
+import it.felixvision.tv.data.m3u.M3uParser
 import it.felixvision.tv.data.m3u.M3uNoveltyStore
 import it.felixvision.tv.data.m3u.M3uNoveltyNotice
 import java.io.File
@@ -405,7 +408,12 @@ class M3uNoveltyWiringTest {
         // avvistamento delle voci è una data che non è ancora arrivata.
         val future = System.currentTimeMillis() + 3_600_000L
         val ahead = M3uNoveltyStore(dir = directory, clock = Clock { future })
-        ahead.applyRead(source.id, listOf("uno", "due", "tre").map { SourceIds.scoped(source.id, it) })
+        // Gli identificativi sono quelli veri della lista: hash del `tvg-id`, non
+        // il titolo. Si ricavano dal parser, come farebbe la lettura.
+        val baseline = M3uParser.parse(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE))
+        val entries = (baseline as M3uParseResult.Success).entries
+        val ids = M3uDateIndex.localIds(entries).map { SourceIds.scoped(source.id, it) }
+        ahead.applyRead(source.id, ids)
         enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE, ITEM_QUATTRO, SRC_QUATTRO))
 
         service.playlist(source)
