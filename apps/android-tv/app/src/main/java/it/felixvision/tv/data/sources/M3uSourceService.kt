@@ -383,7 +383,7 @@ class M3uSourceService(
             // ma se nel frattempo la lista è tornata nei dati noti non la si
             // ripropone.
             (removalStore?.let { withContext(io) { it.load() } }?.removed.orEmpty())
-                .filter { it !in known }
+                .filter { it !in current }
         }
         val pending = if (removal.isEmpty()) {
             null
@@ -460,7 +460,13 @@ class M3uSourceService(
         withContext(io) {
             removalStore?.save(pending ?: M3uRemovalRules.Pending())
         }
-        _pendingRemoval.value = pending
+        // L'intenzione è "rimuovere queste liste"; l'esito si legge dal salvataggio
+        // (una proposta vuota cancella il file). Così un file che non si è potuto
+        // scrivere non lascia in memoria una conferma che al prossimo avvio non
+        // esisterebbe.
+        _pendingRemoval.value = withContext(io) {
+            removalStore?.save(pending ?: M3uRemovalRules.Pending())
+        }
         val previous = registry.playlists()
         // Con una lettura pulita l'elenco scritto è esattamente quello letto
         // (le rimozioni in attesa restano fuori dall'indice **conosciuto** e

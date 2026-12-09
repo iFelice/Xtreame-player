@@ -225,7 +225,9 @@ class M3uRemovalRulesTest {
         )
         assertTrue(bornUnverified.unverified)
         assertFalse(M3uRemovalRules.canConfirm(bornUnverified))
-        // Una lettura pulita successiva la promuove: diventa confermabile.
+        // Una lettura non pulita che trova la stessa lista non declassa una
+        // proposta già verificata (vedi il test qui sopra); una lettura pulita
+        // successiva, invece, la rende confermabile.
         val later = M3uRemovalRules.keep(
             previous = bornUnverified,
             removed = listOf(lista2),

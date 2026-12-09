@@ -168,18 +168,30 @@ object M3uRemovalRules {
         suspect: Boolean,
         verifiedNow: Boolean,
     ): Pending {
-        // Una lettura pulita adesso rende verificabile la proposta, anche se
-        // quella di prima non lo era. Una lettura non pulita non declassa una
-        // proposta già verificata (una rete caduta non è una smentita).
-        val unverified = if (verifiedNow) false else (previous?.unverified ?: true)
+        // La proposta di prima è la stessa quando elenca le stesse liste.
         val sameAsBefore = previous != null && previous.removed == removed
+        // Una lettura pulita adesso rende verificabile la proposta, anche se
+        // quella di prima non lo era. Una lettura non pulita, invece, non
+        // declassa una proposta che era già verificata e non è cambiata: una
+        // rete caduta non è una smentita.
+        val unverified = when {
+            verifiedNow -> false
+            sameAsBefore -> previous!!.unverified
+            // Senza lettura pulita e con un contenuto diverso da quello di prima
+            // la proposta è ricostruita dagli elenchi noti: non c'è un indice
+            // letto adesso a cui legare un OK.
+            else -> true
+        }
+        // Impronta e avviso "indice corto" restano quelli esaminati **solo** se
+        // la proposta non è cambiata e non c'è stata una lettura pulita adesso:
+        // con una lettura pulita l'impronta descrive il contenuto appena letto,
+        // ed è l'unica che rende la conferma applicabile.
+        val keepExamined = sameAsBefore && !verifiedNow
         return Pending(
             removed = removed,
-            proposedAtMillis = if (sameAsBefore) previous.proposedAtMillis else proposedAtMillis,
-            // L'impronta e l'avviso "indice corto" restano quelli esaminati
-            // finché la proposta non cambia contenuto.
-            fingerprint = if (sameAsBefore && !unverified) previous.fingerprint else fingerprint,
-            suspect = if (sameAsBefore && !unverified) previous.suspect else suspect,
+            proposedAtMillis = if (sameAsBefore) previous!!.proposedAtMillis else proposedAtMillis,
+            fingerprint = if (keepExamined) previous!!.fingerprint else fingerprint,
+            suspect = if (keepExamined) previous!!.suspect else suspect,
             unverified = unverified,
         )
     }

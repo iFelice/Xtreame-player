@@ -273,7 +273,9 @@ class M3uRemovalConfirmationTest {
         assertEquals(listOf(due), first.removed)
 
         // L'indice ora contiene la stessa lista con un altro parametro: per
-        // l'utente è "la stessa", per la conferma è un contenuto diverso.
+        // l'utente è "la stessa", per la conferma è un contenuto diverso. Il
+        // contenuto letto però è ancora più corto del noto, quindi la proposta
+        // cade: la conferma vecchia non deve applicarsi lo stesso.
         val nuovo = "${base()}/lista2.m3u8?token=nuovo"
         server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno, nuovo)))
         service.prepare(forceRefresh = true)
@@ -422,6 +424,7 @@ class M3uRemovalConfirmationTest {
 
         val pending = service.pendingRemoval.value!!
         assertEquals("la proposta resta", listOf(due), pending.removed)
+        assertNotNull("e resta leggibile", pending)
         assertTrue("ma non è verificabile", pending.unverified)
         assertFalse("e non si può confermare", M3uRemovalRules.canConfirm(pending))
         assertEquals(
