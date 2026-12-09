@@ -11,6 +11,7 @@ import it.felixvision.tv.data.m3u.M3uNoveltyAction
 import it.felixvision.tv.data.m3u.M3uParseResult
 import it.felixvision.tv.data.m3u.M3uParser
 import it.felixvision.tv.data.m3u.M3uNoveltyStore
+import it.felixvision.tv.data.m3u.M3uPlaylist
 import it.felixvision.tv.data.m3u.M3uNoveltyNotice
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +27,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -438,6 +440,219 @@ class M3uNoveltyWiringTest {
             "le date scritte con l'orologio avanti restano nel futuro, non vengono arretrate",
             stored.entries.filter { it.baseline }.all { it.firstSeenAtMillis > System.currentTimeMillis() },
         )
+    }
+
+    // ------------------------------------------------- avvio dalla copia su disco
+    //
+    // Dopo un riavvio la lista arriva dalla copia (nessuna rete), ma Novità e
+    // ordinamento devono tornare subito: l'indice delle date si ricostruisce
+    // dallo storico già salvato, senza scrivere e senza creare una baseline.
+
+    private fun playlistOf(vararg items: String) = M3uPlaylist(
+        sourceId = source().id,
+        fetchedAtMillis = System.currentTimeMillis(),
+        entries = (M3uParser.parse(list(*items)) as M3uParseResult.Success).entries,
+    )
+
+    /**
+     * Stato di un riavvio vero: **storico** già scritto (baseline + una voce
+     * comparsa dopo) e **copia della lista** su disco, appena scaricata, con la
+     * stessa lista. Nessuna rete: se il servizio provasse a scaricare, il test
+     * resterebbe in attesa della risposta che non c'è.
+     */
+    private fun storeWithNovelty(): M3uNoveltyStore {
+        val store = M3uNoveltyStore(dir = directory)
+        val baseline = M3uParser.parse(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE))
+        val ids = M3uDateIndex.localIds((baseline as M3uParseResult.Success).entries)
+            .map { SourceIds.scoped(source().id, it) }
+        runBlocking { store.applyRead(source().id, ids) }
+        val withNovelty =
+            M3uParser.parse(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE, ITEM_NUOVO, SRC_NUOVO))
+        val ids2 = M3uDateIndex.localIds((withNovelty as M3uParseResult.Success).entries)
+            .map { SourceIds.scoped(source().id, it) }
+        runBlocking { store.applyRead(source().id, ids2) }
+        runBlocking {
+            M3uCache(cacheDir = directory).save(
+                M3uPlaylist(
+                    sourceId = source().id,
+                    fetchedAtMillis = System.currentTimeMillis(),
+                    entries = withNovelty.entries,
+                ),
+            )
+        }
+        return store
+    }
+
+    @Test
+    fun `all avvio la copia su disco non scarica ma ricostruisce le date dallo storico`() = runBlocking {
+        val store = storeWithNovelty()
+        // La copia su disco è appena stata scaricata: nessuna richiesta. Se il
+        // servizio provasse comunque a scaricare, la risposta mancherebbe e il
+        // test fallirebbe per timeout invece di passare in silenzio.
+        val service = M3uSourceService(
+            client = M3uClient(OkHttpClient()),
+            cache = M3uCache(cacheDir = directory),
+            indexCache = M3uIndexCache(cacheDir = directory),
+            registry = M3uUrlRegistry(emptyList()),
+            noveltyStore = store,
+            scope = scope,
+            io = Dispatchers.Unconfined,
+        )
+
+        val playlist = service.playlist(source())
+
+        assertNotNull("la lista deve arrivare dalla copia", playlist)
+        assertEquals(
+            "la copia su disco non fa partire nessuna richiesta",
+            0,
+            server.requestCount,
+        )
+        val index = service.datesFor(source())
+        assertNotNull("l'indice delle date si ricostruisce dalla copia", index)
+        val catalog = service.catalogFor(source())!!
+        val nuovo = catalog.vodStreams.single { index!!.isNovelty(it.streamId) }
+        assertEquals("Nuovo", nuovo.name)
+        // Le voci della baseline restano senza data: nessuna data inventata.
+        assertTrue(
+            catalog.vodStreams.filter { it.name != "Nuovo" }.all { it.added == null },
+        )
+        // Ordinamento disponibile subito, senza "Aggiorna catalogo".
+        assertNotNull(index!!.categoryDateSeconds(nuovo.streamId))
+    }
+
+    @Test
+    fun `all avvio lo storico non viene riscritto`() = runBlocking {
+        val store = storeWithNovelty()
+        val file = store.fileFor(source().id)
+        val before = file.readText()
+        val modifiedBefore = file.lastModified()
+        val service = M3uSourceService(
+            client = M3uClient(OkHttpClient()),
+            cache = M3uCache(cacheDir = directory),
+            indexCache = M3uIndexCache(cacheDir = directory),
+            registry = M3uUrlRegistry(emptyList()),
+            noveltyStore = store,
+            scope = scope,
+            io = Dispatchers.Unconfined,
+        )
+
+        service.playlist(source())
+        service.playlist(source())
+
+        assertEquals("storico identico", before, file.readText())
+        assertEquals("nessuna scrittura", modifiedBefore, file.lastModified())
+    }
+
+    @Test
+    fun `all avvio senza storico le voci restano senza data e senza novita`() = runBlocking {
+        // Solo la copia della lista: nessuno storico per questa lista.
+        M3uCache(cacheDir = directory).save(playlistOf(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE))
+        val service = M3uSourceService(
+            client = M3uClient(OkHttpClient()),
+            cache = M3uCache(cacheDir = directory),
+            indexCache = M3uIndexCache(cacheDir = directory),
+            registry = M3uUrlRegistry(emptyList()),
+            noveltyStore = M3uNoveltyStore(dir = directory),
+            scope = scope,
+            io = Dispatchers.Unconfined,
+        )
+
+        service.playlist(source())
+
+        assertEquals("la copia vale, nessuna richiesta", 0, server.requestCount)
+        assertNull("niente indice senza storico", service.datesFor(source()))
+        val catalog = service.catalogFor(source())!!
+        assertEquals(3, catalog.vodStreams.size)
+        assertTrue(catalog.vodStreams.all { it.added == null })
+        assertFalse(
+            "nessuna baseline creata dalla sola copia",
+            M3uNoveltyStore(dir = directory).fileFor(source().id).exists(),
+        )
+    }
+
+    @Test
+    fun `all avvio con storico illeggibile nessuna data e la copia resta da parte`() = runBlocking {
+        val store = M3uNoveltyStore(dir = directory)
+        val file = store.fileFor(source().id)
+        // File troncato a metà: il parsing fallisce e lo store mette da parte la
+        // copia rotta (una versione futura, invece, viene solo ignorata).
+        file.writeText("""{"version": 1, "sourceId": "${source().id}", "entries": [""")
+        M3uCache(cacheDir = directory).save(playlistOf(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE))
+        val service = M3uSourceService(
+            client = M3uClient(OkHttpClient()),
+            cache = M3uCache(cacheDir = directory),
+            indexCache = M3uIndexCache(cacheDir = directory),
+            registry = M3uUrlRegistry(emptyList()),
+            noveltyStore = store,
+            scope = scope,
+            io = Dispatchers.Unconfined,
+        )
+
+        service.playlist(source())
+
+        assertEquals("la copia vale, nessuna richiesta", 0, server.requestCount)
+        assertNull("indice assente: niente da leggere", service.datesFor(source()))
+        assertTrue(service.catalogFor(source())!!.vodStreams.all { it.added == null })
+        // Il file illeggibile non si sovrascrive: resta accanto a quello nuovo.
+        // (Se il servizio lo avesse riscritto, questa copia non esisterebbe.)
+        assertNotNull("la copia rotta resta da parte", store.corruptedCopy(source().id))
+        assertFalse("nessuna baseline ricreata in silenzio", file.exists())
+    }
+
+    @Test
+    fun `all avvio con una conferma in sospeso l indice non sblocca lo storico`() = runBlocking {
+        // Prima lettura corta: storico in attesa di conferma, nessuna baseline.
+        val store = M3uNoveltyStore(dir = directory)
+        val short = M3uParser.parse(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE))
+        val ids = M3uDateIndex.localIds((short as M3uParseResult.Success).entries)
+            .map { SourceIds.scoped(source().id, it) }
+        runBlocking { store.applyRead(source().id, ids) }
+        val before = store.fileFor(source().id).readText()
+        M3uCache(cacheDir = directory).save(playlistOf(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE))
+        val service = M3uSourceService(
+            client = M3uClient(OkHttpClient()),
+            cache = M3uCache(cacheDir = directory),
+            indexCache = M3uIndexCache(cacheDir = directory),
+            registry = M3uUrlRegistry(emptyList()),
+            noveltyStore = store,
+            scope = scope,
+            io = Dispatchers.Unconfined,
+        )
+
+        service.playlist(source())
+
+        assertEquals("la copia vale, nessuna richiesta", 0, server.requestCount)
+        // La conferma è ancora lì, e lo storico non è stato toccato.
+        val review = service.noveltyReview(source())!!
+        assertEquals(M3uNoveltyNotice.FIRST_READ_CONFIRMATION, review.notice)
+        assertTrue(review.awaitingConfirmation)
+        assertEquals(before, store.fileFor(source().id).readText())
+        // Nessuna voce diventa novità finché la conferma è in sospeso.
+        val index = service.datesFor(source())
+        if (index != null) {
+            assertTrue(service.catalogFor(source())!!.vodStreams.none { index.isNovelty(it.streamId) })
+        }
+    }
+
+    @Test
+    fun `la ricostruzione dallo storico non sostituisce un indice gia pubblicato da una lettura`() = runBlocking {
+        val service = M3uSourceService(
+            client = M3uClient(OkHttpClient()),
+            cache = M3uCache(cacheDir = directory),
+            indexCache = M3uIndexCache(cacheDir = directory),
+            registry = M3uUrlRegistry(emptyList()),
+            noveltyStore = M3uNoveltyStore(dir = directory),
+            scope = scope,
+            io = Dispatchers.Unconfined,
+        )
+        enqueue(list(ITEM_UNO, SRC_UNO, ITEM_DUE, SRC_DUE, ITEM_TRE, SRC_TRE))
+        service.playlist(source())
+        val afterRead = service.datesFor(source())
+        assertNotNull(afterRead)
+
+        service.ensureDates(source(), playlistOf(ITEM_UNO, SRC_UNO))
+
+        assertSame("la lettura vera vince sulla ricostruzione", afterRead, service.datesFor(source()))
     }
 
     private fun nowSeconds(): Long = System.currentTimeMillis() / 1000L

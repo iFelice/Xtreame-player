@@ -220,6 +220,14 @@ la riga resta lì, quindi il problema non sparisce da solo.
   dichiarate dalla lista.
 - Senza `M3uNoveltyStore` (test esistenti, liste mai lette) `datesFor` è `null`
   e il catalogo è identico a prima: nessuna data, nessuna novità.
+- **Avvio dalla copia su disco**: quando `playlist()` restituisce la copia (non
+  scaduta, oppure dopo un errore di rete) chiama `ensureDates`, che ricostruisce
+  `dateIndices` leggendo lo storico con `M3uNoveltyStore.load` — **senza**
+  scrivere, **senza** `applyRead` e quindi **senza** nuova baseline. Così Novità
+  e ordinamento per data ci sono subito dopo un riavvio, anche offline. Storico
+  assente o illeggibile: l'indice resta com'era (voci senza data); conferma in
+  sospeso: resta in sospeso, perché `ensureDates` non decide nulla. Un indice
+  già pubblicato da una lettura vera non viene sostituito.
 
 ## 5. Decisioni ancora aperte
 

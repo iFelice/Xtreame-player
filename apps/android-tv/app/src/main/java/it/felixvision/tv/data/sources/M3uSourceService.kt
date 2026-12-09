@@ -151,6 +151,11 @@ class M3uSourceService(
             }
         }
         if (!forceRefresh && current != null && !cache.shouldRefresh(current.fetchedAtMillis, clock.nowMillis())) {
+            // La copia è ancora valida: non si scarica, ma le date si leggono
+            // comunque dallo storico già salvato. Senza questo, dopo un avvio
+            // l'indice resterebbe vuoto fino alla prossima lettura e Novità e
+            // ordinamento per data sparirebbero pur essendo tutto su disco.
+            ensureDates(source, current)
             return current
         }
         return when (val result = client.fetch(source.m3uUrl.orEmpty())) {
@@ -174,6 +179,9 @@ class M3uSourceService(
                     _errors.value = _errors.value + (source.id to M3uSourceError(source.id, result.message))
                 }
                 scheduleRetry(source)
+                // Anche con la rete giù si usa la copia: le date si ricostruiscono
+                // dallo storico, senza scrivere niente.
+                current?.let { ensureDates(source, it) }
                 current
             }
         }
@@ -303,6 +311,41 @@ class M3uSourceService(
             noveltyIds = M3uNoveltyRules.noveltyIds(decision),
             decision = decision,
         )
+    }
+
+    /**
+     * Ricostruisce l'indice delle date di una lista che arriva **dalla copia su
+     * disco**, senza scaricare, senza riscrivere lo storico e senza toccare la
+     * baseline.
+     *
+     * È la lettura in sola lettura dello storico ([M3uNoveltyStore.load]): stesso
+     * risultato di una registrazione appena fatta, perché le date di una voce
+     * (pubblicazione, inserimento dichiarato, primo avvistamento) e la sua
+     * idoneità a Novità dipendono solo da storico + lista. Uno storico assente o
+     * illeggibile lascia l'indice com'era (le voci restano senza data, come
+     * prima della funzione); una conferma in sospeso resta in sospeso, perché
+     * qui non si decide nulla e non si scrive nulla.
+     *
+     * Se un indice per quella lista esiste già (pubblicato da una lettura vera,
+     * o da una ricostruzione precedente) non fa niente: il catalogo non si
+     * ricompone a ogni avvio e una lettura vera non viene mai sovrascritta.
+     */
+    suspend fun ensureDates(source: Source, playlist: M3uPlaylist) {
+        val store = noveltyStore ?: return
+        if (mutex.withLock { _dateIndices.value[source.id] } != null) return
+        val state = runCatching { store.load(source.id) }.getOrNull() ?: return
+        val index = M3uDateIndex(
+            sourceId = source.id,
+            entries = playlist.entries,
+            state = state,
+            nowSeconds = clock.nowMillis() / 1000L,
+        )
+        mutex.withLock {
+            // Un'altra lettura può averlo pubblicato nel frattempo: vince la sua.
+            if (_dateIndices.value[source.id] == null) {
+                _dateIndices.value = _dateIndices.value + (source.id to index)
+            }
+        }
     }
 
     /** Indice delle date della lista, `null` se non è ancora stato costruito. */

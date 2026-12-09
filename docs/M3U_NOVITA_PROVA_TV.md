@@ -378,43 +378,37 @@ Se il file di prova non ha video raggiungibili il player mostrerà un errore di
 rete: è atteso e **non** riguarda questa verifica (contano ordine, presenze e
 storico).
 
-### Prova D — riavvio
+### Prova D — riavvio (con la copia su disco)
 
 1. Chiudi l'app: `adb shell am force-stop it.felixvision.tv`
 2. Riapri: `adb shell am start -n it.felixvision.tv/.MainActivity`
 3. L'app torna al catalogo (le credenziali sono salvate) oppure alla schermata
    di accesso se hai fatto `pm clear`: in quel caso riaccedi con `demo`/`demo`.
 
-**Cosa aspettarsi dopo il riavvio (comportamento attuale della build sotto
-prova).** All'avvio la lista viene servita dalla **copia su disco**
-(`filesDir/m3u_<hash>.json`) senza riscaricarla, perché la copia è ancora valida
-fino al primo orario 08:30/14:30/18:30/22:30. L'indice delle date invece si
-costruisce **solo** dentro il ramo di download riuscito
-(`M3uSourceService.playlist` → `refreshDates`): dopo un riavvio, finché non c'è
-una nuova lettura, il catalogo M3U è **senza date**. Quindi:
+**Cosa aspettarsi dopo il riavvio.** All'avvio la lista viene servita dalla
+**copia su disco** (`filesDir/m3u_<hash>.json`), senza riscaricarla: la copia
+vale fino al primo orario 08:30/14:30/18:30/22:30. Da questa correzione
+l'indice delle date viene **ricostruito dallo storico** (`ensureDates` in
+`M3uSourceService`, lettura in sola lettura di `m3u_novelty_*.json`): quindi
+Novità e ordinamento per data tornano **subito**, senza "Aggiorna catalogo", e
+lo storico **non viene riscritto** (nessuna nuova baseline, nessuna data
+spostata).
 
 | # | Verifica | Atteso |
 |---|---|---|
-| D1 | Film → Liste M3U → **NOVITÀ** | **vuota** subito dopo il riavvio: nessuna data in memoria, quindi nessuna voce idonea |
-| D2 | **Azione** / **Commedia** | il pulsante mostra l'ordine **salvato** ("Ordina: Data" o "Ordine del file"), ma con "Data" e nessuna data disponibile le voci sono in **ordine del file** (le voci senza data vanno in fondo, nell'ordine della lista) |
-| D3 | **Impostazioni › Catalogo › Aggiorna catalogo** | riscarica la lista: l'indice delle date torna, le novità ricompaiono |
-| D4 | Film → **NOVITÀ** | di nuovo le **due** voci, **stesso ordine** di B1: la baseline è su disco (`m3u_novelty_*.json`), quindi il riavvio non ha reso nuove le voci già note |
-| D5 | **Azione** con "Data" | torna l'ordine di B3: **Azione 2024**, **Azione 2018**, **Azione inserita oggi**, **Azione senza data** |
-| D6 | **Commedia** | ordine **indipendente** da Azione, quello lasciato nella prova B: le chiavi sono separate (`vod_m3u_<sourceId>_<categoria>`) |
-| D7 | Impostazioni › Account › **Liste M3U** | **nessuna** sezione "Storico delle date": non c'è niente da confermare |
-| D8 | Home → **Novità** | dopo D3 la riga "NOVITÀ LISTE M3U" è di nuovo presente con le stesse due voci |
-| D9 | (facoltativo, §5) | in `files/` ci sono `m3u_novelty_*.json` e `m3u_<hash>.json`; la data di modifica dello storico cambia solo dopo una lettura riuscita (D3), non al riavvio |
-
-D1/D2 sono il punto da **riportare**: lo storico è persistente (le novità
-tornano identiche dopo la rilettura, D4), ma l'ordinamento per data e la
-categoria NOVITÀ restano vuoti/senza date fino alla prima rilettura della lista
-dopo l'avvio. Se il comportamento atteso è "le date si vedono subito, anche a
-freddo", serve una modifica (ricostruire l'indice delle date anche quando la
-lista arriva dalla copia su disco) — **non** è un problema della prova.
+| D1 | Film → Liste M3U → **NOVITÀ** | le **due** voci di B1, **stesso ordine** (Azione inserita oggi, Commedia inserita ieri), senza premere nulla |
+| D2 | **Azione** con "Ordina: Data" | l'ordine di B3: **Azione 2024**, **Azione 2018**, **Azione inserita oggi**, **Azione senza data** (la voce senza data resta in fondo) |
+| D3 | **Commedia** | l'ordine lasciato nella prova B, indipendente da Azione: chiavi separate `vod_m3u_<sourceId>_<categoria>` |
+| D4 | **Documentari** | **Documentario 2022**, **Documentario 2021**: le date dichiarate (`tvg-published` / `tvg-added`) non dipendono dallo storico e si vedono sempre |
+| D5 | Home → **Novità** | la riga "NOVITÀ LISTE M3U" c'è, con le stesse due voci |
+| D6 | Impostazioni › Account › **Liste M3U** | **nessuna** sezione "Storico delle date": non c'è niente da confermare |
+| D7 | (§5) | la data di modifica di `m3u_novelty_*.json` **non** cambia al riavvio: la ricostruzione non scrive |
+| D8 | Senza rete (Mac spento / Wi-Fi della TV staccato) riapri l'app | la lista arriva ancora dalla copia e D1–D4 restano validi: la ricostruzione non chiede niente alla rete |
 
 **Nota sugli orari**: se il riavvio cade dopo uno degli orari 08:30/14:30/18:30/
-22:30, la lista viene riletta subito all'apertura (`M3uRefreshSchedule`), quindi
-D1/D2 non si vedono: si passa direttamente a D4.
+22:30, la lista viene riletta subito all'apertura (`M3uRefreshSchedule`) e le
+date arrivano dalla lettura normale: D1–D4 sono identici, ma lo storico cambia
+(`lastSeen` aggiornato) e D7 no.
 
 ### Prova E — telecomando, in dettaglio
 
@@ -479,7 +473,7 @@ con la baseline e non da una data dichiarata.
 | Installazione su M3U-only | l'app richiede l'accesso Xtream: senza account non si arriva al catalogo |
 | Aggiornamento automatico sopra una release | firme diverse (`felixvp` vs chiave di debug): serve disinstallare, con perdita dei dati (§1.2) |
 | Più liste | con un solo indirizzo la categoria unita `m3u_all` non si esercita: serve una lista per ogni indirizzo o un indice (§2.1 di `docs/M3U_NOVITA.md`) |
-| Date a freddo (prima rilettura dopo l'avvio) | all'avvio la lista arriva dalla copia su disco e l'indice delle date non viene ricostruito: la Prova D lo descrive come comportamento attuale, non come difetto da correggere in prova |
+| Storico assente o illeggibile dopo un riavvio | senza storico non c'è nessuna data di primo avvistamento da ricostruire: le voci restano senza data e NOVITÀ è vuota finché non si rilegge la lista (comportamento voluto: meglio niente che novità inventate) |
 
 ---
 
@@ -488,6 +482,6 @@ con la baseline e non da una data dichiarata.
 - [ ] A: baseline senza novità, ordine "Data" e "Ordine del file" come nella tabella
 - [ ] B: due novità, ordine per inserimento; categorie nell'ordine per pubblicazione
 - [ ] C: le stesse voci restano nelle categorie e si trovano in Cerca
-- [ ] D: dopo il riavvio lo storico è intatto (novità identiche dopo la rilettura), ordine salvato, nessuna conferma in sospeso; **e** annota se le date/NOVITÀ erano vuote a freddo (D1/D2)
+- [ ] D: dopo il riavvio NOVITÀ e ordine per data tornano **subito** dalla copia su disco, storico non riscritto, nessuna conferma in sospeso, funziona anche senza rete
 - [ ] E: telecomando (sinistra/destra/su/giù, OK, Indietro, pressione lunga)
 - [ ] F (facoltativo): riduzione e orologio indietro con le conferme del pannello

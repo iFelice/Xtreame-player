@@ -453,6 +453,11 @@ http://server.esempio/puntata-01.mp4
   voci comparse dopo la baseline di tutte le liste e di tutte le categorie,
   ordinate per primo inserimento; la Home ha la riga separata **NOVITÀ LISTE
   M3U**. Le voci restano anche nelle loro categorie.
+- **Dopo un avvio** la lista arriva dalla copia su disco e l'indice delle date
+  viene ricostruito **dallo storico** già salvato, in sola lettura: Novità e
+  "Ordina: Data" ci sono subito, anche senza rete, e lo storico non viene
+  riscritto (nessuna baseline nuova). Senza storico, o con lo storico
+  illeggibile, le voci restano senza data fino alla prima lettura.
 
 Limiti noti, da tenere presenti quando si scrive una lista:
 

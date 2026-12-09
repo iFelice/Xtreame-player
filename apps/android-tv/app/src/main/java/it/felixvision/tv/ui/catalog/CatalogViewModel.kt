@@ -225,6 +225,18 @@ class CatalogViewModel(
             } else {
                 refreshInternal(showLoading = true)
             }
+            // Le liste arrivate dalla copia hanno appena ricostruito le date
+            // dallo storico (M3uSourceService.ensureDates): si ricompone il
+            // catalogo con quelle date, senza rete e senza premere nulla. Il
+            // collector qui sopra non basta: al primo avvio può essere partito
+            // prima che m3uParts fosse valorizzato.
+            if (m3uParts.isNotEmpty()) {
+                m3uParts = m3uParts.map { part ->
+                    val catalog = container.m3uSourceService.catalogFor(part.source)
+                    if (catalog == null) part else CatalogPart(part.source, catalog)
+                }
+                applyCatalog(merged(), _ui.value.lastUpdateMillis ?: System.currentTimeMillis())
+            }
         }
     }
 
