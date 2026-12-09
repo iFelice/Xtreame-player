@@ -56,6 +56,12 @@ data class M3uRemovalRow(
      * potrebbe essere un file arrivato a metà. Vuoto quando non serve.
      */
     val caution: String = "",
+    /**
+     * Secondo avviso: la proposta viene da una lettura **non avvenuta** (indice
+     * irraggiungibile o contenuto malformato). La riga resta, ma la conferma non
+     * è disponibile: non c'è un contenuto esaminato su cui dare un OK.
+     */
+    val unverified: Boolean = false,
 )
 
 /** Testi e composizione della sezione delle rimozioni da confermare. */
@@ -95,6 +101,9 @@ object M3uRemovalPanel {
     const val CONFIRM_LABEL: String = "Conferma la rimozione"
     const val DISMISS_LABEL: String = "Annulla la verifica"
 
+    /** Etichetta del secondo pulsante quando non c'è una verifica da annullare. */
+    const val DISMISS_ONLY_LABEL: String = "Togli la segnalazione"
+
     /**
      * Riga che distingue esplicitamente le due conferme: l'utente deve sapere
      * che questa non tocca le date delle voci e che quella dello storico non
@@ -104,12 +113,26 @@ object M3uRemovalPanel {
         "Questa verifica riguarda l'elenco delle liste. Le voci dentro le liste " +
             "(date, novità) hanno una conferma separata, più sotto, \"Storico delle date\"."
 
+    /** Perché il pulsante di conferma è spento, quando lo è. */
+    const val CONFIRM_UNAVAILABLE: String =
+        "Non c'è ancora una verifica da confermare: l'ultima lettura dell'indice non è andata a " +
+            "buon fine. Le liste restano attive; si può solo togliere la segnalazione."
+
     /** Esito dell'annullamento. */
     const val DISMISS_DONE: String =
         "Verifica annullata: nessuna lista è cambiata, la proposta non è più in attesa."
 
     /** Avviso quando l'indice è cambiato dopo l'anteprima. */
     const val STALE: String = "L'indice è cambiato: la verifica è stata rifatta, guarda la nuova proposta."
+
+    /**
+     * Perché una conferma non si è potuta applicare quando la proposta, più che
+     * cambiata, non è **verificata**: l'ultima lettura dell'indice non è andata a
+     * buon fine, quindi non c'è un contenuto esaminato.
+     */
+    const val NOT_VERIFIED: String =
+        "Non c'è ancora una verifica da confermare: l'ultima lettura dell'indice non è andata a " +
+            "buon fine. Le liste restano attive; si può solo togliere la segnalazione."
 
     /**
      * Riga da mostrare, `null` se non c'è niente in attesa. Non contiene
@@ -121,18 +144,26 @@ object M3uRemovalPanel {
         proposedAt: String,
         fingerprint: String?,
         suspect: Boolean = false,
+        unverified: Boolean = false,
     ): M3uRemovalRow? {
         if (count <= 0 || fingerprint.isNullOrBlank()) return null
         val elenco = if (titles.isEmpty()) "una lista" else titles.joinToString(", ")
         return M3uRemovalRow(
             titles = titles,
             status = buildString {
-                append("L'ultimo indice non contiene più: $elenco. ")
-                append("Le liste restano attive finché non confermi.")
+                if (unverified) {
+                    append("Risultano non più nell'indice: $elenco. ")
+                    append("L'ultima lettura dell'indice non è andata a buon fine, quindi non c'è ")
+                    append("ancora niente da confermare. Le liste restano attive.")
+                } else {
+                    append("L'ultimo indice non contiene più: $elenco. ")
+                    append("Le liste restano attive finché non confermi.")
+                }
             },
             fingerprint = fingerprint,
             proposedAt = proposedAt,
             caution = M3uRemovalRules.cautionText(suspect),
+            unverified = unverified,
         )
     }
 }

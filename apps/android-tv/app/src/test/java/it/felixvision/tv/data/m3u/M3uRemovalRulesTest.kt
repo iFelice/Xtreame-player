@@ -175,6 +175,73 @@ class M3uRemovalRulesTest {
     }
 
     @Test
+    fun `una proposta non verificabile non si può confermare`() {
+        val pending = M3uRemovalRules.Pending(
+            removed = listOf(lista2),
+            proposedAtMillis = 1_000L,
+            fingerprint = M3uRemovalRules.fingerprint(listOf(lista1, lista2)),
+            unverified = true,
+        )
+        assertFalse(M3uRemovalRules.canConfirm(pending))
+        assertTrue(
+            "e una conferma, qualunque impronta porti, non si applica",
+            !M3uRemovalRules.canConfirm(pending),
+        )
+        assertTrue(M3uRemovalRules.canConfirm(pending.copy(unverified = false)))
+    }
+
+    @Test
+    fun `una rete caduta non trasforma una domanda in segnalazione`() {
+        // Proposta verificata: resta verificabile anche quando l'indice non
+        // risponde, con la stessa impronta e la stessa data.
+        val verified = M3uRemovalRules.Pending(
+            removed = listOf(lista2),
+            proposedAtMillis = 1_000L,
+            fingerprint = "impronta-esaminata",
+        )
+        val afterNetworkError = M3uRemovalRules.keep(
+            previous = verified,
+            removed = listOf(lista2),
+            proposedAtMillis = 5_000L,
+            fingerprint = "impronta-dei-dati-noti",
+            suspect = false,
+        )
+        assertFalse(afterNetworkError.unverified)
+        assertEquals("impronta-esaminata", afterNetworkError.fingerprint)
+        assertEquals("la data della verifica non cambia", 1_000L, afterNetworkError.proposedAtMillis)
+        assertTrue(M3uRemovalRules.canConfirm(afterNetworkError))
+    }
+
+    @Test
+    fun `una proposta nata senza lettura pulita resta una segnalazione`() {
+        val bornUnverified = M3uRemovalRules.keep(
+            previous = null,
+            removed = listOf(lista2),
+            proposedAtMillis = 2_000L,
+            fingerprint = "impronta-dei-dati-noti",
+            suspect = false,
+        )
+        assertTrue(bornUnverified.unverified)
+        assertFalse(M3uRemovalRules.canConfirm(bornUnverified))
+        // E anche una lettura pulita successiva la aggiorna: diventa confermabile.
+        val later = M3uRemovalRules.Pending(
+            removed = listOf(lista2),
+            proposedAtMillis = 3_000L,
+            fingerprint = "impronta-letta",
+        )
+        assertTrue(M3uRemovalRules.canConfirm(later))
+    }
+
+    @Test
+    fun `la riga del Log di una segnalazione non promette una conferma`() {
+        val message = M3uRemovalRules.unverifiedMessage(listOf("l2"))
+        assertTrue(message.contains("l2"))
+        assertTrue(message.contains("non è disponibile"))
+        assertTrue("dice che restano attive", message.contains("restano attive"))
+        assertFalse("niente indirizzi", message.contains("http"))
+    }
+
+    @Test
     fun `una proposta senza indirizzi e' vuota`() {
         assertTrue(M3uRemovalRules.Pending().isEmpty())
         assertTrue(M3uRemovalRules.Removed().isEmpty())

@@ -223,10 +223,10 @@ Dove si guarda:
 | I file | `adb shell run-as it.felixvision.tv ls -l files` |
 
 > **Se il riquadro non compare subito** nella pagina Liste M3U: tornare al menu e
-> riaprire **Impostazioni**. La pagina rilegge lo stato quando la si apre; se la
-> verifica è già in corso la riga del **Log** è comunque aggiornata, ed è la prova
-> che il meccanismo ha funzionato. Se manca anche nel Log, è un difetto da
-> annotare.
+> riaprire **Impostazioni**. La pagina rilegge lo stato all'apertura e si aggiorna
+> da sola quando la proposta cambia (dalla build `2fd3a1c3` in poi: prima il
+> riquadro poteva restare invisibile, vedi §7). Se manca anche nel Log, è un
+> difetto da annotare.
 
 ---
 
@@ -552,7 +552,36 @@ Tabella da compilare (una riga per caso):
 
 ---
 
-## 6. Cosa non si fa
+## 7. Esito della prima esecuzione (build `5f9a5057`) e correzione
+
+Riportato dall'utente, sull'emulatore `fvp-c3`:
+
+- indice `l1`+`l2`, poi ridotto a `l1` e "Aggiorna catalogo" → **Log** con
+  «Liste rimosse dall'indice: l2 — verifica richiesta, le liste restano attive»,
+  **Account** ancora «2 attive su 2 liste», e `files/m3u_removals_pending.json`
+  presente: **il servizio ha fatto la cosa giusta** (proposta calcolata, liste
+  tenute attive, file scritto);
+- **ma** la pagina **Account › Liste M3U** mostrava `l1` e `l2` accese **senza il
+  riquadro** «Liste sparite dall'indice: verifica richiesta»;
+- dopo la prima segnalazione il Log mostrava anche «Indice delle liste: non
+  raggiungibile».
+
+Causa e correzione sono in `docs/M3U_SORGENTI_MANCANTI.md` §6.7. In breve: la
+pagina leggeva lo stato **solo** quando cambiava qualcos'altro (elenco sorgenti o
+righe d'errore), e la proposta non è né l'una né l'altra; in più una lettura
+fallita dopo la proposta la lasciava senza verifica, e la conferma sarebbe stata
+rifiutata senza dirlo. Le due cose sono state separate:
+
+| Situazione | Cosa si vede | Cosa si può fare |
+|---|---|---|
+| proposta **verificata** (ultima lettura pulita) | «Liste sparite dall'indice: verifica richiesta», data della verifica | *Conferma la rimozione* / *Annulla la verifica* |
+| proposta **non verificata** (ultima lettura non riuscita) | «Liste sparite dall'indice», ma dice che l'ultima lettura non è andata a buon fine | conferma **spenta**; *Togli la segnalazione* |
+
+Con la correzione, il caso osservato deve mostrare il riquadro **non
+verificato** (perché c'è stato l'errore di rete) e il Log deve dire «la verifica
+non è disponibile adesso» al posto di «verifica richiesta».
+
+## 8. Cosa non si fa
 
 - **Niente merge**, niente release, niente tag: la PR #116 resta in **bozza**.
 - **Niente installazione sulla TV fisica**: la prova è sull'emulatore `fvp-c3`.

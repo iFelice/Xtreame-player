@@ -397,6 +397,91 @@ class M3uRemovalConfirmationTest {
     }
 
     @Test
+    fun `un indice irraggiungibile non fabbrica una proposta verificabile`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        // Prima lettura: l'indice risponde con una sola lista → proposta vera.
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        service.prepare(forceRefresh = true)
+        val verified = service.pendingRemoval.value!!
+        assertFalse("la proposta è verificabile", verified.unverified)
+
+        // Poi la rete cade: la proposta resta (non è smentita), ma non è più
+        // verificabile e la sua impronta non descrive un indice letto adesso.
+        server.enqueue(MockResponse().setResponseCode(500))
+        service.prepare(forceRefresh = true)
+
+        val pending = service.pendingRemoval.value!!
+        assertEquals("la proposta resta", listOf(due), pending.removed)
+        assertTrue("ma non è verificabile", pending.unverified)
+        assertFalse("e non si può confermare", M3uRemovalRules.canConfirm(pending))
+        assertEquals(
+            "una conferma non si applica a una segnalazione",
+            RemovalAction.Stale,
+            service.confirmRemoval(pending.fingerprint),
+        )
+        assertEquals("niente è uscito dal catalogo", listOf(uno, due), registry.playlists())
+        assertTrue("e l'errore di rete resta dichiarato", service.indexError.value != null)
+    }
+
+    @Test
+    fun `la riga del Log dice che la verifica non è disponibile, senza offrire una conferma`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        val preferences = InMemoryPreferences()
+        service.prepare(forceRefresh = true)
+
+        server.enqueue(MockResponse().setResponseCode(500))
+        service.prepare(forceRefresh = true)
+
+        val issues = M3uIssues.active(
+            stored = repository(registry, preferences).storedM3uSources(),
+            indexedUrls = service.indexedListUrls(),
+            indexError = service.indexError.value,
+            permanentErrors = service.permanentErrorRows(repository(registry, preferences).sources()),
+            confirmedRemovedUrls = service.removedListUrls(),
+        )
+        val removal = issues.single { it.key == IssueLog.KEY_REMOVALS }
+        assertTrue("dice che la verifica non è disponibile", removal.message.contains("non è disponibile"))
+        assertFalse("niente indirizzi", removal.message.contains("http"))
+    }
+
+    @Test
+    fun `una lista trovata solo nella copia dell'indice non diventa una proposta`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val rimossa = lista(2)
+        seedIndex(uno, rimossa)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+
+        // Prima lettura pulita con una sola lista: la proposta c'è.
+        service.prepare(forceRefresh = true)
+        assertEquals(listOf(rimossa), service.pendingRemoval.value!!.removed)
+
+        // La rete cade. La lista rimossa è ancora nella copia dell'indice (viene
+        // tenuta per non perdere le liste di ieri): non deve sparire dalla
+        // proposta, e non deve diventare "non verificabile" per un errore di rete.
+        server.enqueue(MockResponse().setResponseCode(500))
+        service.prepare(forceRefresh = true)
+
+        val pending = service.pendingRemoval.value!!
+        assertEquals("la proposta resiste a un errore di rete", listOf(rimossa), pending.removed)
+        assertTrue(pending.unverified)
+        assertEquals(listOf(uno, rimossa), registry.playlists())
+    }
+
+    @Test
     fun `senza proposta la conferma non fa niente`() = runBlocking {
         val registry = M3uUrlRegistry(listOf(indexPath()))
         val service = service(registry)

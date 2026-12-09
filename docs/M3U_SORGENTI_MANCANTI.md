@@ -366,6 +366,56 @@ niente.
   `suspicious` resta solo come documentazione, e la diagnosi "indice sospetto"
   resta un errore dichiarato.
 
+### 6.7 Difetto trovato in prova (build `5f9a5057`) e correzione
+
+**Sintomo.** Dopo `2 → 1` con "Aggiorna catalogo" la proposta è nel Log e su
+disco, le liste restano attive — ma il riquadro non compare nella pagina Liste
+M3U.
+
+**Causa, in due pezzi indipendenti.**
+
+1. *La pagina non aveva nessuno che le dicesse di rileggere.*
+   `SettingsViewModel.refreshRemovalRow()` veniva chiamata solo dentro
+   `refreshSources()`, che è legata a due segnali: `sourceRepository.revision`
+   (interruttori, ordine, elenco) e la raccolta delle righe d'errore. Una
+   proposta di rimozione **non è nessuno dei due**: `_pendingRemoval` non tocca la
+   revisione né `errors`/`indexError`. Se la proposta nasce mentre il ViewModel è
+   già in memoria (tipico: si preme "Aggiorna catalogo" con le Impostazioni già
+   aperte in un'altra sessione di pagina), la riga non arriva mai alla UI. Il Log
+   invece la vedeva perché passa da `errorRows()` → `M3uIssueCollector`.
+2. *Una lettura non pulita ricostruiva la proposta dai dati noti.*
+   Con l'indice irraggiungibile, `prepare()` ricade su
+   «proposta salvata, meno quelle tornate nei dati noti» e le ricalcolava
+   un'impronta dagli **elenchi noti**: non l'indice letto. La proposta restava
+   (giusto: una rete caduta non smentisce niente) ma la conferma, legata
+   all'impronta dell'anteprima vista, sarebbe stata rifiutata con un generico
+   «l'indice è cambiato».
+
+**Correzione (solo UI/stato, nessuna modifica alla regola di rimozione).**
+
+- un `collect` su `pendingRemoval` nel `SettingsViewModel`: ogni cambiamento della
+  proposta aggiorna la riga del pannello, con un controllo che evita di ricomporre
+  la pagina quando non cambia niente;
+- `onSettingsVisible()` rilegge la proposta e le sorgenti (non solo il Log);
+- campo `unverified` in `M3uRemovalRules.Pending`, persistito: la proposta nata
+  (o rimasta) senza lettura pulita si mostra come **segnalazione**, con la
+  conferma **spenta** e un secondo pulsante che si chiama «Togli la segnalazione»;
+- `M3uRemovalRules.keep(...)`: una rete caduta **non** trasforma una proposta già
+  verificata in segnalazione, e non ne cambia impronta né data;
+- `confirmRemoval` rifiuta una proposta non verificata (`Stale`) e la UI spiega
+  perché con un messaggio che non promette una nuova proposta inesistente;
+- l'esito rifiutato resta a schermo anche se nel frattempo la proposta cambia;
+- riga del Log dedicata (`unverifiedMessage`) per la segnalazione.
+
+**Test aggiunti:** `una proposta non verificabile non si può confermare`,
+`una rete caduta non trasforma una domanda in segnalazione`, `una proposta nata
+senza lettura pulita resta una segnalazione`, `la riga del Log di una segnalazione
+non promette una conferma` (regole); `un indice irraggiungibile non fabbrica una
+proposta verificabile`, `la riga del Log dice che la verifica non è disponibile`,
+`una lista trovata solo nella copia dell'indice non diventa una proposta`
+(servizio); `una proposta non verificabile si vede ma non si conferma`, `una
+conferma rifiutata resta spiegata a schermo` (pagina).
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né

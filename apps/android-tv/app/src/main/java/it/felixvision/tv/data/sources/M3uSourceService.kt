@@ -383,18 +383,22 @@ class M3uSourceService(
             // ma se nel frattempo la lista è tornata nei dati noti non la si
             // ripropone.
             (removalStore?.let { withContext(io) { it.load() } }?.removed.orEmpty())
-                .filter { it !in current }
+                .filter { it !in known }
         }
         val pending = if (removal.isEmpty()) {
             null
         } else {
-            M3uRemovalRules.Pending(
+            M3uRemovalRules.keep(
+                previous = _pendingRemoval.value,
                 removed = removal,
-                proposedAtMillis = _pendingRemoval.value
-                    ?.takeIf { it.removed == removal }
-                    ?.proposedAtMillis
-                    ?: clock.nowMillis(),
-                fingerprint = M3uRemovalRules.fingerprint(current + removal),
+                proposedAtMillis = clock.nowMillis(),
+                fingerprint = if (cleanRead) {
+                    M3uRemovalRules.fingerprint(current + removal)
+                } else {
+                    // Impronta degli elenchi noti: descrive la segnalazione, non
+                    // un indice letto adesso, e non è confermabile.
+                    M3uRemovalRules.fingerprint(known)
+                },
                 // Avviso "indice corto": la stessa diagnosi di [M3uIndexIntegrity]
                 // applicata all'elenco complessivo, così anche un indice svuotato
                 // per intero lo dice a chi deve confermare.
@@ -543,7 +547,9 @@ class M3uSourceService(
     suspend fun confirmRemoval(fingerprint: String): RemovalAction = mutex.withLock {
         val store = removalStore ?: return@withLock RemovalAction.Unavailable("nessuna proposta")
         val pending = withContext(io) { store.load() } ?: return@withLock RemovalAction.NothingPending
-        if (!M3uRemovalRules.matches(pending, fingerprint)) {
+        // Una proposta senza lettura pulita non si conferma: non c'è un contenuto
+        // esaminato a cui legare l'OK.
+        if (!M3uRemovalRules.confirmable(pending, fingerprint)) {
             return@withLock RemovalAction.Stale
         }
         // Applica: il registro non contiene più quelle liste. Con un registro
@@ -876,15 +882,20 @@ class M3uSourceService(
         }
         // Rimozione da confermare: è uno stato diverso dall'errore (non è un
         // guasto, è una domanda per l'utente) e ha la sua riga, con i nomi.
+        // Se la proposta non è verificabile (ultima lettura non pulita) la riga
+        // resta, ma dice che la verifica non è disponibile adesso: non promette
+        // una conferma che non si potrebbe dare.
         val pending = _pendingRemoval.value
         if (pending != null && !pending.isEmpty()) {
+            val names = pending.removed.map { Sources.fileNameOf(it) }
             rows += M3uErrorRow(
                 sourceId = REMOVAL_SOURCE_ID,
                 title = REMOVAL_ROW_TITLE,
-                message = M3uRemovalRules.logMessage(
-                    pending.removed.map { Sources.fileNameOf(it) },
-                    suspect = pending.suspect,
-                ),
+                message = if (pending.unverified) {
+                    M3uRemovalRules.unverifiedMessage(names)
+                } else {
+                    M3uRemovalRules.logMessage(names, suspect = pending.suspect)
+                },
             )
         }
         return rows

@@ -59,6 +59,16 @@ object M3uRemovalRules {
          */
         val suspect: Boolean = false,
         /**
+         * La proposta viene da una lettura **non pulita** (indice non
+         * raggiungibile, contenuto malformato o troncato) ed è stata salvata in
+         * un giro precedente: non c'è un'anteprima appena calcolata, quindi la
+         * conferma non si può dare. Resta una segnalazione, non una domanda.
+         *
+         * L'impronta in questo caso è calcolata dagli elenchi **noti**: non
+         * descrive un indice letto adesso, e non va usata per confermare.
+         */
+        val unverified: Boolean = false,
+        /**
          * Impronta dell'elenco **completo** letto quando la proposta è nata
          * (presenti + rimosse). Se l'indice cambia, l'impronta non coincide più.
          */
@@ -93,6 +103,13 @@ object M3uRemovalRules {
         )
 
     /**
+     * La conferma [fingerprint] si può applicare: serve una proposta **verificata**
+     * (nata da una lettura pulita) con quella stessa impronta.
+     */
+    fun confirmable(pending: Pending?, fingerprint: String): Boolean =
+        canConfirm(pending) && matches(pending, fingerprint)
+
+    /**
      * La proposta va aggiornata perché l'indice non è più quello esaminato:
      * o non c'è nessuna proposta, o l'impronta è diversa.
      */
@@ -121,6 +138,47 @@ object M3uRemovalRules {
         val elenco = names.sorted().joinToString(", ")
         return "Liste rimosse dall'indice: $elenco — $coda"
     }
+
+    /**
+     * Testo della riga del Log quando la proposta **non è verificabile**: l'ultima
+     * lettura non è pulita, quindi non c'è un contenuto su cui dare un OK.
+     */
+    fun unverifiedMessage(names: List<String>): String {
+        val elenco = if (names.isEmpty()) "una lista" else names.sorted().joinToString(", ")
+        return "Liste non più nell'indice: $elenco — " +
+            "l'indice non è stato riletto correttamente, la verifica non è disponibile " +
+            "adesso; le liste restano attive"
+    }
+
+    /** Vero se la proposta può essere confermata (c'è un contenuto esaminato). */
+    fun canConfirm(pending: Pending?): Boolean =
+        pending != null && !pending.isEmpty() && !pending.unverified && pending.fingerprint.isNotBlank()
+
+    /**
+     * Una lettura **non pulita** non smentisce una proposta già verificata: una
+     * rete caduta non deve trasformare una domanda in una segnalazione. Resta
+     * `unverified` solo se la proposta è nata così (o se il file non si sa
+     * leggere).
+     */
+    fun keep(
+        previous: Pending?,
+        removed: List<String>,
+        proposedAtMillis: Long,
+        fingerprint: String,
+        suspect: Boolean,
+    ): Pending {
+        val unverified = previous?.unverified ?: true
+        return Pending(
+            removed = removed,
+            proposedAtMillis = priorMoment(previous, removed, proposedAtMillis),
+            fingerprint = if (unverified) fingerprint else previous!!.fingerprint,
+            suspect = if (unverified) suspect else previous!!.suspect,
+            unverified = unverified,
+        )
+    }
+
+    private fun priorMoment(previous: Pending?, removed: List<String>, fallback: Long): Long =
+        previous?.takeIf { it.removed == removed }?.proposedAtMillis ?: fallback
 
     /**
      * Avviso per la proposta nata da una risposta sospetta: l'indice letto è

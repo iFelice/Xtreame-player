@@ -84,6 +84,8 @@ internal fun M3uListsPage(
     noveltyMessage: String? = null,
     removalRow: M3uRemovalRow? = null,
     removalMessage: String? = null,
+    /** Spiegazione di una conferma rifiutata: resta anche cambiando proposta. */
+    removalNotice: String? = null,
     onConfirmRemoval: (String) -> Unit = {},
     onDismissRemoval: () -> Unit = {},
     onConfirmNovelty: (String, String) -> Unit = { _, _ -> },
@@ -220,6 +222,7 @@ internal fun M3uListsPage(
                 M3uRemovalCard(
                     row = removalRow,
                     message = removalMessage,
+                    notice = removalNotice,
                     scale = scale,
                     onConfirm = { onConfirmRemoval(removalRow.fingerprint) },
                     onDismiss = onDismissRemoval,
@@ -340,6 +343,7 @@ internal fun M3uListsPage(
 private fun M3uRemovalCard(
     row: M3uRemovalRow,
     message: String?,
+    notice: String?,
     scale: UiScale,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
@@ -379,6 +383,14 @@ private fun M3uRemovalCard(
             fontSize = scale.settingsRowText,
             modifier = Modifier.testTag("settings_m3u_removal_distinct_note"),
         )
+        if (row.unverified) {
+            Text(
+                text = M3uRemovalPanel.CONFIRM_UNAVAILABLE,
+                color = FvpColors.TextPrimary,
+                fontSize = scale.settingsRowText,
+                modifier = Modifier.testTag("settings_m3u_removal_unverified"),
+            )
+        }
         if (row.caution.isNotEmpty()) {
             Text(
                 text = row.caution,
@@ -399,7 +411,15 @@ private fun M3uRemovalCard(
             fontSize = scale.settingsRowText,
             modifier = Modifier.testTag("settings_m3u_removal_dismiss_note"),
         )
-        if (message != null) {
+        if (notice != null) {
+            Text(
+                text = notice,
+                color = FvpColors.TextPrimary,
+                fontSize = scale.settingsRowText,
+                modifier = Modifier.testTag("settings_m3u_removal_notice"),
+            )
+        }
+        if (message != null && message != notice) {
             Text(
                 text = message,
                 color = FvpColors.TextPrimary,
@@ -408,14 +428,19 @@ private fun M3uRemovalCard(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(scale.dp(8f))) {
+            // Con una proposta non verificabile il pulsante c'è ma è spento: dire
+            // "non disponibile" è meglio che nascondere il comando e lasciare
+            // credere che la lista sia sparita senza motivo.
             FvpPrimaryButton(
                 text = M3uRemovalPanel.CONFIRM_LABEL,
                 onClick = onConfirm,
                 scale = scale,
+                enabled = !row.unverified,
                 modifier = Modifier.testTag("settings_m3u_removal_confirm"),
             )
             FvpSecondaryButton(
-                text = M3uRemovalPanel.DISMISS_LABEL,
+                text = if (row.unverified) M3uRemovalPanel.DISMISS_ONLY_LABEL
+                else M3uRemovalPanel.DISMISS_LABEL,
                 onClick = onDismiss,
                 scale = scale,
                 modifier = Modifier.testTag("settings_m3u_removal_dismiss"),

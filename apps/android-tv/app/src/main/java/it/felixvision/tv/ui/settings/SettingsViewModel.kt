@@ -18,6 +18,7 @@ import it.felixvision.tv.data.protection.ProtectedSession
 import it.felixvision.tv.data.log.IssueEntry
 import it.felixvision.tv.data.log.IssueLog
 import it.felixvision.tv.data.sources.M3uErrorRow
+import it.felixvision.tv.data.m3u.M3uRemovalRules
 import it.felixvision.tv.data.sources.RemovalAction
 import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.Sources
@@ -150,6 +151,13 @@ data class SettingsUiState(
     val removalRow: M3uRemovalRow? = null,
     /** Esito dell'ultima azione sulla rimozione. */
     val removalMessage: String? = null,
+    /**
+     * Esito di una conferma che **non si è potuta applicare** perché l'indice è
+     * cambiato mentre il pannello era aperto: resta a schermo anche quando la
+     * proposta viene sostituita, perché è la spiegazione del perché non è
+     * successo niente.
+     */
+    val removalNotice: String? = null,
     /**
      * Nomi delle liste già confermate fuori indice: restano righe della pagina
      * (con interruttore e dati intatti) ma non entrano nel catalogo.
@@ -320,6 +328,13 @@ class SettingsViewModel(
         viewModelScope.launch {
             container.m3uSourceService.indexError.collect { refreshM3uErrors() }
         }
+        // Proposta di rimozione: il Log la vede subito perché passa dalle righe
+        // d'errore, la pagina no. Senza questo, una proposta nata mentre le
+        // Impostazioni erano già aperte non comparirebbe in "Liste M3U" finché
+        // non cambia qualcos'altro (un interruttore, uno spostamento).
+        viewModelScope.launch {
+            container.m3uSourceService.pendingRemoval.collect { refreshRemovalRow() }
+        }
         // Log dei problemi permanenti: la card e la pagina lo leggono da qui.
         viewModelScope.launch {
             container.issueLogStore.entries.collect { entries ->
@@ -412,7 +427,14 @@ class SettingsViewModel(
         refreshServerLabel()
         refreshProtectedSummary()
         refreshAccountInfo()
-        viewModelScope.launch { runCatching { container.m3uIssueCollector.refresh() } }
+        viewModelScope.launch {
+            // All'apertura delle Impostazioni la proposta può essere cambiata
+            // mentre la schermata era chiusa: si rilegge dallo store e il Log si
+            // riallinea di conseguenza.
+            runCatching { container.m3uSourceService.loadPendingRemoval() }
+            refreshSources()
+            runCatching { container.m3uIssueCollector.refresh() }
+        }
         recheckInstallPermission()
         checkForUpdates()
         if (pairingVisible) return
@@ -753,9 +775,17 @@ class SettingsViewModel(
                     .orEmpty(),
                 fingerprint = proposal.fingerprint,
                 suspect = proposal.suspect,
+                unverified = proposal.unverified,
             )
         }
-        _ui.update { it.copy(removalRow = row, removedNames = removed) }
+        _ui.update { current ->
+            // Stessa proposta di prima? Allora è una semplice rilettura e non si
+            // tocca la UI (evita di ricomporre la pagina a ogni emissione).
+            if (current.removalRow == row && current.removedNames == removed) {
+                return@update current
+            }
+            current.copy(removalRow = row, removedNames = removed)
+        }
     }
 
     /** Data e ora locali di un istante, per datare la verifica. */
@@ -767,15 +797,34 @@ class SettingsViewModel(
     /** Conferma la rimozione **esaminata**: vale solo per quell'impronta. */
     fun confirmRemoval(fingerprint: String) {
         viewModelScope.launch {
-            val action = runCatching {
+            // La conferma si applica solo a una proposta **verificata** con quella
+        // impronta; l'esito `Stale` può arrivare anche dalla sola proposta
+        // (indice non riletto) e in questo caso la spiegazione è un'altra.
+        val verifiedBefore = M3uRemovalRules.confirmable(
+            container.m3uSourceService.pendingRemoval.value,
+            fingerprint,
+        )
+        val action = runCatching {
                 container.m3uSourceService.confirmRemoval(fingerprint)
             }.getOrElse { RemovalAction.Unavailable(it.message.orEmpty()) }
-            _ui.update { it.copy(removalMessage = removalActionText(action)) }
             if (action is RemovalAction.Applied) {
                 container.sourceRepository.notifyChanged()
-                runCatching { container.m3uIssueCollector.refresh() }
             }
+            // Come sopra: lo stato si rilegge prima di scrivere il messaggio.
             refreshSources()
+            _ui.update {
+                it.copy(
+                    removalMessage = removalActionText(action),
+                    // Se la conferma è stata rifiutata, la spiegazione resta
+                    // visibile anche se la proposta a schermo nel frattempo cambia.
+                    removalNotice = when {
+                        action !is RemovalAction.Stale -> null
+                        !verifiedBefore -> M3uRemovalPanel.NOT_VERIFIED
+                        else -> removalActionText(action)
+                    },
+                )
+            }
+            runCatching { container.m3uIssueCollector.refresh() }
         }
     }
 
@@ -783,9 +832,14 @@ class SettingsViewModel(
     fun dismissRemoval() {
         viewModelScope.launch {
             runCatching { container.m3uSourceService.dismissRemoval() }
-            _ui.update { it.copy(removalMessage = M3uRemovalPanel.DISMISS_DONE) }
-            runCatching { container.m3uIssueCollector.refresh() }
+            // Prima si rilegge lo stato (la proposta non c'è più), poi si scrive
+            // l'esito: al contrario il riquadro sparirebbe portandosi via il
+            // messaggio appena messo.
             refreshSources()
+            _ui.update {
+                it.copy(removalMessage = M3uRemovalPanel.DISMISS_DONE, removalNotice = null)
+            }
+            runCatching { container.m3uIssueCollector.refresh() }
         }
     }
 

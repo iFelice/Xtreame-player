@@ -3,6 +3,7 @@ package it.felixvision.tv.ui.settings
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -54,6 +55,7 @@ class M3uRemovalPanelScreenTest {
     private fun page(
         removalRow: M3uRemovalRow?,
         removedNames: List<String> = emptyList(),
+        notice: String? = null,
         onConfirm: (String) -> Unit = {},
         onDismiss: () -> Unit = {},
     ) {
@@ -65,6 +67,7 @@ class M3uRemovalPanelScreenTest {
                     scale = scale,
                     removalRow = removalRow,
                     removedNames = removedNames,
+                    removalNotice = notice,
                     onConfirmRemoval = onConfirm,
                     onDismissRemoval = onDismiss,
                 )
@@ -150,6 +153,40 @@ class M3uRemovalPanelScreenTest {
         rule.onNodeWithTag("settings_m3u_removal_confirm").assertDoesNotExist()
         rule.onNodeWithTag("settings_m3u_removed_name").assertTextEquals("lista2")
         rule.onNodeWithTag("settings_m3u_removed_title").assertTextEquals(M3uRemovalPanel.REMOVED_SECTION_TITLE)
+    }
+
+    @Test
+    fun `una proposta non verificabile si vede ma non si conferma`() {
+        var confirmed: String? = null
+        val unverified = M3uRemovalPanel.row(
+            titles = listOf("lista2"),
+            count = 1,
+            proposedAt = "07/12 18:40",
+            fingerprint = "impronta-dei-dati-noti",
+            unverified = true,
+        )!!
+        page(removalRow = unverified, onConfirm = { confirmed = it })
+
+        rule.onNodeWithTag("settings_m3u_removal_card").assertIsDisplayed()
+        // Il motivo per cui non si può confermare, scritto per esteso.
+        rule.onNodeWithTag("settings_m3u_removal_unverified").assertIsDisplayed()
+        // Il pulsante di conferma è spento: la semantica di click non c'è.
+        rule.onNodeWithTag("settings_m3u_removal_confirm")
+            .assertIsNotEnabled()
+        // Il secondo pulsante resta, e toglie la segnalazione invece di confermare.
+        rule.onNodeWithTag("settings_m3u_removal_dismiss").assertIsDisplayed()
+
+        assertEquals("niente confermato", null, confirmed)
+    }
+
+    @Test
+    fun `una conferma rifiutata resta spiegata a schermo`() {
+        page(
+            removalRow = row(suspect = true),
+            notice = M3uRemovalPanel.STALE,
+        )
+
+        rule.onNodeWithTag("settings_m3u_removal_notice").assertIsDisplayed()
     }
 
     @Test

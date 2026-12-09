@@ -260,6 +260,7 @@ fun SettingsScreen(
                     onMoveDown = { sourceId -> viewModel.moveSource(sourceId, up = false) },
                     removalRow = state.removalRow,
                     removalMessage = state.removalMessage,
+                    removalNotice = state.removalNotice,
                     onConfirmRemoval = viewModel::confirmRemoval,
                     onDismissRemoval = viewModel::dismissRemoval,
                     removedNames = state.removedNames,
