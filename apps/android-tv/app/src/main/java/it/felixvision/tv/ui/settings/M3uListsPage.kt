@@ -206,48 +206,51 @@ internal fun M3uListsPage(
                 )
             }
         }
-    }
 
-    // Pannello "Storico delle date": compare solo quando c'è qualcosa da
-    // chiedere, così la pagina resta la stessa quando va tutto bene.
-    if (noveltyRows.isNotEmpty()) {
-        item(key = "novelty_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(scale.dp(4f))) {
-                Text(
-                    text = M3uNoveltyPanel.SECTION_TITLE,
-                    color = FvpColors.TextPrimary,
-                    fontSize = scale.sp(18f),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.testTag("settings_m3u_novelty_title"),
-                )
-                Text(
-                    text = M3uNoveltyPanel.SECTION_NOTE,
-                    color = FvpColors.TextSecondary,
-                    fontSize = scale.settingsRowText,
-                )
-                if (noveltyMessage != null) {
+        // Pannello "Storico delle date": compare solo quando c'è qualcosa da
+        // chiedere, così la pagina resta la stessa quando va tutto bene.
+        if (noveltyRows.isNotEmpty()) {
+            item(key = "novelty_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(scale.dp(4f))) {
                     Text(
-                        text = noveltyMessage,
+                        text = M3uNoveltyPanel.SECTION_TITLE,
                         color = FvpColors.TextPrimary,
-                        fontSize = scale.settingsRowText,
-                        modifier = Modifier.testTag("settings_m3u_novelty_message"),
+                        fontSize = scale.sp(18f),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("settings_m3u_novelty_title"),
                     )
+                    Text(
+                        text = M3uNoveltyPanel.SECTION_NOTE,
+                        color = FvpColors.TextSecondary,
+                        fontSize = scale.settingsRowText,
+                    )
+                    if (noveltyMessage != null) {
+                        Text(
+                            text = noveltyMessage,
+                            color = FvpColors.TextPrimary,
+                            fontSize = scale.settingsRowText,
+                            modifier = Modifier.testTag("settings_m3u_novelty_message"),
+                        )
+                    }
                 }
             }
-        }
-        items(noveltyRows, key = { "novelty_${it.sourceId}" }) { row ->
-            M3uNoveltyRowCard(
-                row = row,
-                scale = scale,
-                onConfirm = { fingerprint -> onConfirmNovelty(row.sourceId, fingerprint) },
-                onSecondary = {
-                    if (row.secondaryLabel == M3uNoveltyPanel.ALIGN_CLOCK) {
-                        onAlignNoveltyClock(row.sourceId)
-                    } else {
-                        onRecheckNovelty(row.sourceId)
-                    }
-                },
-            )
+            items(
+                items = noveltyRows,
+                key = { row -> "novelty_${row.sourceId}" },
+            ) { row ->
+                M3uNoveltyRowCard(
+                    row = row,
+                    scale = scale,
+                    onConfirm = { fingerprint -> onConfirmNovelty(row.sourceId, fingerprint) },
+                    onSecondary = {
+                        if (row.secondaryLabel == M3uNoveltyPanel.ALIGN_CLOCK) {
+                            onAlignNoveltyClock(row.sourceId)
+                        } else {
+                            onRecheckNovelty(row.sourceId)
+                        }
+                    },
+                )
+            }
         }
     }
 
