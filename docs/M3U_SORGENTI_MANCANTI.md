@@ -298,7 +298,7 @@ il catalogo anche quando le parti M3U sono identiche ma **l'elenco delle liste �
 cambiato** — altrimenti le liste tornate visibili resterebbero fuori da Film
 fino al riavvio.
 
-### 6.3 C3 — dirlo quando una lista non c'è `[proposta, non applicata]`
+### 6.3 C3 — dirlo quando una lista non c'è `[applicato: §6.6]`
 
 Se ci sono righe M3U salvate ma nessuna è nell'elenco, il Log deve dirlo (oggi
 `M3uIssues` tace proprio nel caso peggiore): togliere la condizione
@@ -311,6 +311,60 @@ indirizzo, altrimenti l'utente non ha dove intervenire: leggere da
 `storedM3uSources()` invece di `sources()`.
 Con C1/C2 il caso residuo è più stretto (indice irrisolto, un solo tentativo per
 sessione), ma resta: C3 lo rende visibile invece che silenzioso.
+
+### 6.6 C3 applicata — rimozioni con conferma legata al contenuto `[applicato in questa revisione]`
+
+**Il difetto**: un indice che risponde **incompleto o malformato** non deve
+togliere sorgenti conosciute, e una rimozione vera non deve passare in silenzio.
+
+**Come si applica**
+
+- `M3uRemovalRules` (puro): `removed(known, current)` dice quali liste
+  conosciute l'ultima lettura non contiene. **Nessuna soglia e nessuna
+  auto-conferma**: due letture identiche dimostrano che la risposta si ripete,
+  non che sia completa.
+- Una proposta nasce **solo** da una lettura pulita per forma: ogni voce ha
+  risposto, nessuna risposta era troncata o con righe non valide. Con la rete
+  giù, una pagina d'errore o un file a metà non c'è nessuna proposta.
+- L'impronta è calcolata sugli **indirizzi completi** presenti + rimossi,
+  ordinati: schema, porta e parametri contano (indirizzi diversi = liste
+  diverse); il solo riordino delle righe no. La conferma vale per quell'impronta:
+  se l'indice cambia, la conferma **non si applica** (`Stale`) e la verifica va
+  rifatta.
+- Finché la proposta è in sospeso **niente esce**: le liste restano nel
+  catalogo con la loro copia (`visible = letto + in attesa` nel registro), le
+  spente restano spente. Le aggiunte entrano subito.
+- Se una proposta nasce da un indice **molto più corto** del solito, il testo lo
+  dice ("potrebbe essere incompleto"): non cambia la regola, ma chi conferma sa
+  cosa sta guardando.
+- Dopo la conferma la lista **esce dal catalogo** ma la riga resta fra le
+  sorgenti (`loadAll` + marcatore persistente `m3u_removed_lists.json`), visibile
+  in **"Non più nell'indice"** senza alcun interruttore che la rimetta dentro a
+  mano. Copia su disco, storico delle date, preferiti, avanzamento e scelta
+  abilitata/disabilitata **non si toccano**: se la lista torna nell'indice,
+  rientra da sola con lo stato che aveva (una spenta resta spenta).
+
+**Le due conferme restano separate, e lo dicono**
+
+- "Liste sparite dall'indice: verifica richiesta" riguarda **l'elenco delle
+  liste**;
+- "Storico delle date" riguarda **le voci dentro una lista**.
+
+Il riquadro delle rimozioni porta una riga esplicita che rimanda all'altra
+conferma, così nessuno le confonde; entrambe promettono di non cancellare
+niente.
+
+**Dove si vede**
+
+- pagina **Impostazioni › Account › Liste M3U**: riquadro con quali liste, cosa
+  fa la conferma, cosa fa l'annullamento, data della verifica, avviso
+  "indice corto", pulsanti *Conferma la rimozione* / *Annulla la verifica*;
+- **Log**: riga con chiave propria `removals` (non è un errore dell'indice:
+  quello dice che l'indice non risponde o non è valido), con i nomi dei file e
+  mai un indirizzo;
+- la vecchia auto-conferma alla seconda lettura **non decide più**: il contatore
+  `suspicious` resta solo come documentazione, e la diagnosi "indice sospetto"
+  resta un errore dichiarato.
 
 ### 6.4 C4 — non toccare Xtream
 
@@ -448,14 +502,16 @@ incompleto/malformato di §6.1.1 (coperti da test, non da una prova manuale).
 
 ## 9. Cosa non è stato fatto
 
-- **C3 non è applicata**: resta la proposta di §6.3 (Log e pagina Liste M3U).
+- **C3 è applicata e coperta da test automatici** (§6.6), ma **non** è provata
+  sulla TV fisica: prima del merge serve la prova sull'emulatore e poi sul
+  dispositivo, con le stesse condizioni di §8.
 - Nessun dato cancellato o spostato in modo permanente (i comandi di §8 sono
   reversibili e non toccano né storico né copia della lista).
 - Nessun merge, nessuna release, nessuna installazione sulla TV fisica.
 - Nessuna modifica al percorso Xtream (`enabledSources`, archivi, chiavi delle
   preferenze, identificativi).
 
-## 10. File toccati da C1/C2
+## 10. File toccati da C1/C2/C3
 
 | File | Cosa cambia |
 |---|---|
@@ -469,3 +525,21 @@ incompleto/malformato di §6.1.1 (coperti da test, non da una prova manuale).
 | `ui/catalog/CatalogViewModel.kt` | `refreshM3uIfDue` ricompone se l'elenco delle liste è cambiato |
 | `AppContainer.kt` | il nuovo store sulle copie locali |
 | `test/…/M3uUrlRegistryTest.kt`, `M3uIndexResolutionTest.kt`, `M3uColdStartSourcesTest.kt` (nuovi) | i test di §7 |
+
+### C3 (rimozioni con conferma)
+
+| File | Cosa cambia |
+|---|---|
+| `data/m3u/M3uRemovalRules.kt` (nuovo) | regola pura della rimozione, impronta sugli indirizzi completi, proposta `Pending`, elenco delle confermate `Removed`, testi del Log |
+| `data/m3u/M3uRemovalStore.kt` (nuovo) | `files/m3u_removals_pending.json` e `files/m3u_removed_lists.json`, scrittura atomica, il file vuoto sparisce |
+| `data/m3u/M3uIndexIntegrity.kt` | resta solo la diagnosi: nessuna auto-accettazione alla seconda lettura |
+| `data/sources/M3uSourceService.kt` | `pendingRemoval`, `confirmRemoval`/`dismissRemoval`/`loadPendingRemoval`, `cleanRead`, `visible = letto + in attesa`, riga della proposta in `errorRows`, rientro automatico delle liste tornate |
+| `data/sources/M3uUrlRegistry.kt` | `confirmedRemovedLists()` / `markConfirmedRemoved()`: le confermate restano fuori dal catalogo |
+| `data/sources/SourceStore.kt` | `load()` esclude le confermate; `loadAll()` le tiene (riga in "Non più nell'indice") |
+| `data/sources/M3uIssues.kt`, `M3uIssueCollector.kt` | riga del Log con chiave `removals`, le confermate non sono "fuori indice per errore" |
+| `data/log/IssueLog.kt` | `KEY_REMOVALS` |
+| `ui/settings/M3uNoveltyPanel.kt` | `M3uRemovalRow`, testi delle due conferme, sezione "Non più nell'indice" |
+| `ui/settings/M3uListsPage.kt` | riquadro di conferma/annullamento, avviso "indice corto", elenco delle liste uscite |
+| `ui/settings/SettingsViewModel.kt`, `SettingsScreen.kt` | stato e azioni della rimozione |
+| `AppContainer.kt` | `m3uRemovalStore`, `removedLists` nel `EncryptedSourceStore` |
+| `test/…/M3uRemovalRulesTest.kt`, `M3uRemovalConfirmationTest.kt`, `M3uRemovalPanelScreenTest.kt` (nuovi) | regole, catena completa del servizio, riquadro della pagina |

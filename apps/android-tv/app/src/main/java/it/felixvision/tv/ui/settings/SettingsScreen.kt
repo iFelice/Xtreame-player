@@ -258,6 +258,11 @@ fun SettingsScreen(
                     onToggle = { sourceId, enabled -> viewModel.setSourceEnabled(sourceId, enabled) },
                     onMoveUp = { sourceId -> viewModel.moveSource(sourceId, up = true) },
                     onMoveDown = { sourceId -> viewModel.moveSource(sourceId, up = false) },
+                    removalRow = state.removalRow,
+                    removalMessage = state.removalMessage,
+                    onConfirmRemoval = viewModel::confirmRemoval,
+                    onDismissRemoval = viewModel::dismissRemoval,
+                    removedNames = state.removedNames,
                     noveltyRows = state.noveltyRows,
                     noveltyMessage = state.noveltyMessage,
                     onConfirmNovelty = { sourceId, fingerprint ->

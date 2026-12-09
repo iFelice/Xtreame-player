@@ -69,7 +69,51 @@ class EncryptedSourceStore(
      * interruttore "Mostra" e senza duplicare utente e password.
      */
     private val archives: () -> List<it.felixvision.tv.data.archive.Archive> = { emptyList() },
+    /**
+     * Liste la cui uscita dall'indice è stata **confermata**: la riga resta (con
+     * etichetta, interruttore "Mostra", nome del file), ma non è più nel
+     * catalogo finché la lista non torna nell'indice.
+     */
+    private val removedLists: () -> List<String> = { emptyList() },
 ) : SourceStore {
+
+    /**
+     * Scrive su ogni riga di lista se la sua uscita dall'indice è confermata.
+     * Il marcatore vive nella riga salvata: così la lista resta fuori dal
+     * catalogo anche se le conferme salvate non fossero leggibili, e la pagina
+     * "Non più nell'indice" non deve indovinare.
+     */
+    private fun markRemovedLists(sources: List<Source>): List<Source> {
+        // Le conferme salvate sono l'unica autorità: il marcatore si ricalcola a
+        // ogni lettura, quindi una lista che torna nell'indice rientra da sola
+        // (la conferma sparisce dal file) e l'URL non deve stare nella riga.
+        val removedIds = removedLists()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .mapTo(HashSet()) { url -> Sources.m3uId(url) }
+        return sources.map { source ->
+            if (source.type != SourceType.M3U) return@map source
+            val value = source.id in removedIds
+            if (source.m3uRemoved == value) source else source.copy(m3uRemoved = value)
+        }
+    }
+
+    /**
+     * Vero per una lista la cui uscita dall'indice è già stata confermata: la
+     * riga resta visibile in "Non più nell'indice", ma fuori dal catalogo.
+     */
+    private fun isConfirmedRemoved(source: Source): Boolean {
+        if (source.m3uRemoved) return true
+        val url = source.m3uUrl ?: return false
+        return isRemovedUrl(url)
+    }
+
+    /** Vero per un indirizzo la cui uscita dall'indice è già stata confermata. */
+    private fun isRemovedUrl(url: String): Boolean {
+        val removed = removedLists()
+        if (removed.isEmpty()) return false
+        return removed.any { it.trim() == url }
+    }
 
     /** Indirizzi delle liste attualmente configurate, senza vuoti né doppioni. */
     private fun configuredM3uUrls(): List<String> = m3uUrls()
@@ -81,10 +125,26 @@ class EncryptedSourceStore(
     private fun configuredM3uIds(): Map<String, String> =
         configuredM3uUrls().associateBy { url -> Sources.m3uId(url) }
 
+    /**
+     * Identificativo → indirizzo delle liste **confermate fuori indice**. Non sono
+     * più nel catalogo, ma la riga deve conservare il suo indirizzo: senza,
+     * `loadAll` la lascerebbe senza `m3uUrl` e la pagina "Liste M3U" non avrebbe
+     * niente da mostrare in "Non più nell'indice".
+     */
+    private fun removedM3uIds(): Map<String, String> = removedLists()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .associateBy { url -> Sources.m3uId(url) }
+
+    /** Liste conosciute: configurate ora oppure uscite dall'indice con conferma. */
+    private fun knownM3uIds(): Map<String, String> = configuredM3uIds() + removedM3uIds()
+
     override suspend fun load(): List<Source> = loadAll().filter { source ->
         when (source.type) {
-            // Senza indirizzo la lista non esiste, anche se la riga era salvata.
-            SourceType.M3U -> source.m3uUrl != null
+            // Senza indirizzo la lista non esiste, anche se la riga era salvata;
+            // una lista la cui uscita dall'indice è stata confermata non è più
+            // nel catalogo, ma la riga c'è ancora ([loadAll]).
+            SourceType.M3U -> source.m3uUrl != null && !isConfirmedRemoved(source)
             // Un archivio esiste finché la sua riga cifrata c'è.
             SourceType.ARCHIVE -> true
             SourceType.XTREAM -> true
@@ -96,7 +156,8 @@ class EncryptedSourceStore(
         val normalized = normalizeM3uLabels(stored)
         // Posizioni: le liste accese restano davanti, quelle spente in coda, i
         // numeri compatti 1…n (la posizione è il numero dell'etichetta).
-        val completed = Sources.normalizeM3uPositions(ensureM3uSources(normalized))
+        val withRemovalMarker = markRemovedLists(ensureM3uSources(normalized))
+        val completed = Sources.normalizeM3uPositions(withRemovalMarker)
         val withArchives = ensureArchiveSources(completed)
         // Il blob dell'elenco conserva solo i riferimenti: utente e password
         // degli archivi restano nel loro blob cifrato e qui non si riscrivono.
@@ -104,7 +165,7 @@ class EncryptedSourceStore(
             if (source.type == SourceType.ARCHIVE) source.copy(archive = null) else source
         }
         if (toStore != stored) writeStored(toStore)
-        val configured = configuredM3uIds()
+        val configured = knownM3uIds()
         return Sources.ordered(
             withArchives.map { source ->
                 if (source.type == SourceType.M3U) {
@@ -137,7 +198,7 @@ class EncryptedSourceStore(
      * la loro etichetta, pronte se la lista torna nell'indice.
      */
     private fun sanitize(sources: List<Source>): List<Source> {
-        val configured = configuredM3uIds()
+        val configured = knownM3uIds()
         // Le righe degli archivi non si toccano qui: le gestisce
         // [ensureArchiveSources] a partire dal blob cifrato degli archivi.
         val archives = sources
@@ -174,7 +235,7 @@ class EncryptedSourceStore(
      * resta per sempre. Le liste non hanno un tetto.
      */
     private fun ensureM3uSources(stored: List<Source>): List<Source> {
-        val configured = configuredM3uIds()
+        val configured = knownM3uIds()
         if (configured.isEmpty()) return stored
         val known = stored.filter { it.type == SourceType.M3U }.map { it.id }.toSet()
         val missing = configured.keys.filter { id -> id !in known }
@@ -350,6 +411,8 @@ class EncryptedSourceStore(
         val username: String? = null,
         val password: String? = null,
         val serverCode: String? = null,
+        /** Vero se la lista è confermata fuori indice (solo per [SourceType.M3U]). */
+        val m3uRemoved: Boolean = false,
     ) {
         fun toSource(): Source? {
             val sourceType = SourceType.fromStorage(type) ?: return null
@@ -383,6 +446,7 @@ class EncryptedSourceStore(
                 label = label,
                 enabled = enabled,
                 xtream = credentials,
+                m3uRemoved = m3uRemoved,
             )
         }
 
@@ -396,6 +460,7 @@ class EncryptedSourceStore(
                 username = source.xtream?.username,
                 password = source.xtream?.password,
                 serverCode = source.xtream?.serverCode,
+                m3uRemoved = source.m3uRemoved,
             )
         }
     }

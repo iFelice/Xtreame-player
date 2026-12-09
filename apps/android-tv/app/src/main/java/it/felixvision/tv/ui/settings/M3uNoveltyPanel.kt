@@ -1,6 +1,7 @@
 package it.felixvision.tv.ui.settings
 
 import it.felixvision.tv.data.m3u.M3uNoveltyNotice
+import it.felixvision.tv.data.m3u.M3uRemovalRules
 import it.felixvision.tv.data.m3u.M3uNoveltyReview
 
 /**
@@ -34,6 +35,109 @@ data class M3uNoveltyRow(
 )
 
 /**
+ * Riga della sezione **"Liste non più nell'indice"**: le liste che l'ultima
+ * lettura dell'indice non contiene, e che restano attive finché non si conferma.
+ *
+ * È una conferma distinta da quella dello storico delle date: qui si decide
+ * **se la lista fa ancora parte dell'indice**, non cosa succede alle date delle
+ * sue voci. I testi lo dicono esplicitamente.
+ */
+data class M3uRemovalRow(
+    /** Titoli delle liste coinvolte (`M2 · lista2`), senza indirizzi. */
+    val titles: List<String>,
+    /** Cosa succede se non si tocca niente. */
+    val status: String,
+    /** Impronta del contenuto esaminato: va restituita alla conferma. */
+    val fingerprint: String,
+    /** Quando la proposta è nata, per datare la verifica. */
+    val proposedAt: String,
+    /**
+     * Avviso da mostrare quando l'indice letto è molto più corto del solito:
+     * potrebbe essere un file arrivato a metà. Vuoto quando non serve.
+     */
+    val caution: String = "",
+)
+
+/** Testi e composizione della sezione delle rimozioni da confermare. */
+object M3uRemovalPanel {
+
+    /**
+     * Titolo della sezione: dice **quale** è la domanda. Non è "Storico delle
+     * date" (quella riguarda le voci dentro una lista) e non è l'errore
+     * dell'indice (quella riga dice che l'indice non è raggiungibile o non è
+     * valido: un guasto, non una domanda).
+     */
+    const val SECTION_TITLE: String = "Liste sparite dall'indice: verifica richiesta"
+
+    /** Cosa fa la conferma, detto una volta per tutte e senza giri di parole. */
+    const val CONFIRM_EXPLANATION: String =
+        "Confermando, queste liste escono dal catalogo finché non tornano nell'indice. " +
+            "La copia su disco, lo storico delle date, i preferiti e l'avanzamento restano: " +
+            "se la lista torna, riprende lo stato abilitato o disabilitato che aveva."
+
+    /** Cosa fa l'annullamento: niente, e la verifica si rifà. */
+    const val DISMISS_EXPLANATION: String =
+        "Annullando non cambia niente: le liste restano attive e la verifica verrà rifatta " +
+            "alla prossima lettura completa dell'indice."
+
+    /** Sezione delle liste già confermate fuori indice. */
+    const val REMOVED_SECTION_TITLE: String = "Non più nell'indice"
+
+    /**
+     * Cosa resta di una lista uscita dall'indice: niente si cancella, e nessun
+     * interruttore la fa rientrare a mano (rientra se e quando l'indice la
+     * contiene di nuovo, con lo stato che aveva).
+     */
+    const val REMOVED_SECTION_NOTE: String =
+        "Fuori dal catalogo. Copia su disco, storico delle date, preferiti e avanzamento " +
+            "restano: se la lista torna nell'indice, rientra da sola con lo stato che aveva."
+
+    const val CONFIRM_LABEL: String = "Conferma la rimozione"
+    const val DISMISS_LABEL: String = "Annulla la verifica"
+
+    /**
+     * Riga che distingue esplicitamente le due conferme: l'utente deve sapere
+     * che questa non tocca le date delle voci e che quella dello storico non
+     * tocca l'elenco delle liste.
+     */
+    const val NOT_THE_SAME_AS_NOVELTY: String =
+        "Questa verifica riguarda l'elenco delle liste. Le voci dentro le liste " +
+            "(date, novità) hanno una conferma separata, più sotto, \"Storico delle date\"."
+
+    /** Esito dell'annullamento. */
+    const val DISMISS_DONE: String =
+        "Verifica annullata: nessuna lista è cambiata, la proposta non è più in attesa."
+
+    /** Avviso quando l'indice è cambiato dopo l'anteprima. */
+    const val STALE: String = "L'indice è cambiato: la verifica è stata rifatta, guarda la nuova proposta."
+
+    /**
+     * Riga da mostrare, `null` se non c'è niente in attesa. Non contiene
+     * indirizzi: solo etichette e nomi di file.
+     */
+    fun row(
+        titles: List<String>,
+        count: Int,
+        proposedAt: String,
+        fingerprint: String?,
+        suspect: Boolean = false,
+    ): M3uRemovalRow? {
+        if (count <= 0 || fingerprint.isNullOrBlank()) return null
+        val elenco = if (titles.isEmpty()) "una lista" else titles.joinToString(", ")
+        return M3uRemovalRow(
+            titles = titles,
+            status = buildString {
+                append("L'ultimo indice non contiene più: $elenco. ")
+                append("Le liste restano attive finché non confermi.")
+            },
+            fingerprint = fingerprint,
+            proposedAt = proposedAt,
+            caution = M3uRemovalRules.cautionText(suspect),
+        )
+    }
+}
+
+/**
  * Riga del pannello per una lista, `null` quando lo storico è in ordine (in quel
  * caso la pagina non mostra niente: niente rumore quando va tutto bene).
  *
@@ -46,10 +150,11 @@ object M3uNoveltyPanel {
     /** Titolo della sezione, mostrato solo quando c'è almeno una riga. */
     const val SECTION_TITLE: String = "Storico delle date"
 
-    /** Nota comune: cosa non fa mai il pannello. */
+    /** Nota comune: cosa non fa mai il pannello, e che riguarda le voci, non le liste. */
     const val SECTION_NOTE: String =
-        "Queste scelte non cancellano lo storico e non uniscono voci diverse: " +
-            "se la lista cambia, la verifica va rifatta."
+        "Riguarda le voci dentro ogni lista (quali sono nuove, quali date si sono spostate), " +
+            "non l'elenco delle liste. Queste scelte non cancellano lo storico e non uniscono " +
+            "voci diverse: se la lista cambia, la verifica va rifatta."
 
     fun row(
         sourceId: String,

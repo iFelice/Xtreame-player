@@ -35,5 +35,6 @@ class M3uIssueCollector(
         indexedUrls = service.indexedListUrls(),
         indexError = service.indexError.value,
         permanentErrors = service.permanentErrorRows(sources.sources()),
+        confirmedRemovedUrls = service.removedListUrls(),
     )
 }

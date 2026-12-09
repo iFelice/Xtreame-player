@@ -44,6 +44,13 @@ class M3uUrlRegistry(entries: List<String>) {
     @Volatile
     private var directEntries: List<String> = emptyList()
 
+    /**
+     * Liste la cui uscita dall'indice è stata **confermata**: restano fra le
+     * righe salvate, ma non fanno più parte del catalogo.
+     */
+    @Volatile
+    private var confirmedRemoved: List<String> = emptyList()
+
     /** Voci configurate alla compilazione. */
     fun entries(): List<String> = configuredEntries
 
@@ -53,11 +60,31 @@ class M3uUrlRegistry(entries: List<String>) {
      */
     fun playlists(): List<String> {
         val resolved = resolvedLists
-        if (resolved.isNotEmpty()) return resolved
+        if (resolved.isNotEmpty()) return withoutConfirmedRemoved(resolved)
         val direct = directEntries
         if (direct.isEmpty()) return emptyList()
         // Ordine della configurazione: stabile fra un avvio e l'altro.
-        return configuredEntries.filter { it in direct }
+        return withoutConfirmedRemoved(configuredEntries.filter { it in direct })
+    }
+
+    /** Rimozioni confermate: restano fuori dal catalogo finché non tornano. */
+    fun confirmedRemovedLists(): List<String> = confirmedRemoved
+
+    /**
+     * Registra le rimozioni **confermate**. Serve anche a distinguere una lista
+     * uscita davvero dall'indice (riga "Non più nell'indice") da una lista non
+     * ancora risolta in questa sessione: la prima resta fuori, la seconda entra
+     * appena la risoluzione la conosce.
+     */
+    fun markConfirmedRemoved(urls: List<String>) {
+        confirmedRemoved = normalize(urls)
+    }
+
+    private fun withoutConfirmedRemoved(lists: List<String>): List<String> {
+        val removed = confirmedRemoved
+        if (removed.isEmpty()) return lists
+        val out = removed.toHashSet()
+        return lists.filter { it !in out }
     }
 
     /** Liste dirette riconosciute, filtrate sulle voci ancora configurate. */

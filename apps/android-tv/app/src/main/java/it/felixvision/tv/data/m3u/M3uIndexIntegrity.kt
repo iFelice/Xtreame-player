@@ -8,7 +8,16 @@ package it.felixvision.tv.data.m3u
  * una sola riga), quindi non basta guardare la forma del testo: serve un
  * confronto con l'elenco già conosciuto.
  *
- * Regola, volutamente stretta:
+ * ## Rapporto con la rimozione confermata (C3)
+ *
+ * Questa regola **non decide più niente**: non accetta un elenco più corto,
+ * non conta le letture e non fa sparire sorgenti. Un elenco incompleto è, come
+ * prima, un errore dichiarato; togliere una lista conosciuta richiede però una
+ * conferma esplicita ([M3uRemovalRules]), che vale per il contenuto esaminato.
+ * Qui resta solo la diagnosi: dire che una risposta è sospetta, così l'utente
+ * sa che quello che vede non è per forza la verità dell'indice.
+ *
+ * Regola della diagnosi, volutamente stretta:
  * - **zero liste** al posto di **almeno una**: sospetto. Un indice vuoto per
  *   scelta è indistinguibile da un file troncato che ha perso tutto, e fra i due
  *   rischi si sceglie di non far sparire le sorgenti;
@@ -17,15 +26,13 @@ package it.felixvision.tv.data.m3u
  *   significativo: passare da 2 a 1 è una scelta plausibile;
  * - se la voce **non ha risposto**, non c'è niente da confrontare: la copia di
  *   prima resta per la regola di sempre;
- * - l'**assenza di liste** un giro dopo l'altra è accettata, quindi un indice
- *   svuotato per scelta non resta bloccato per sempre.
+ * - l'**assenza di liste** un giro dopo l'altra resta sospetta: un file vuoto
+ *   non si distingue da un troncamento che ha perso tutto, e la differenza la
+ *   fa solo la conferma dell'utente, con l'anteprima sotto gli occhi.
  *
- * La rimozione vera di una lista continua a funzionare: l'elenco sospetto non
- * entra nella copia, la lettura viene contata
- * ([M3uIndexCache.Snapshot.suspicious]) e la successiva — a scadenza, o con
- * "Aggiorna catalogo" — se trova lo stesso elenco lo **accetta** ([confirmed]).
- * Il costo è che una rimozione reale si vede un giro dopo: è il prezzo per non
- * perdere le sorgenti su un file arrivato male.
+ * [confirmed] e [CONFIRMING_READS] restano per compatibilità dei test e per chi
+ * legge il codice, ma **non** sono più usati per decidere: due letture uguali
+ * dimostrano che la risposta è ripetibile, non che sia completa.
  */
 object M3uIndexIntegrity {
 

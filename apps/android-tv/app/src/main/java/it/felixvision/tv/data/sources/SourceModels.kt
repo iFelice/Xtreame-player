@@ -50,6 +50,10 @@ enum class SourceType(val storageKey: String) {
  * @property m3uName nome del file della lista, ricordato alla creazione: resta
  *   anche quando la lista esce dall'indice e il suo indirizzo non c'è più, così
  *   righe e Log continuano a chiamarla per nome (`lista.m3u`).
+ * @property m3uRemoved la lista è **confermata fuori indice**: la riga resta
+ *   (etichetta, indirizzo, interruttore, copia, storico) ma non è più nel
+ *   catalogo. Uguale per tutte le sorgenti del tipo [SourceType.M3U] quando il
+ *   marcatore è salvato; le liste mai viste in indice lo hanno `false`.
  */
 data class Source(
     val id: String,
@@ -59,6 +63,8 @@ data class Source(
     val xtream: StoredCredentials? = null,
     val m3uUrl: String? = null,
     val m3uName: String? = null,
+    /** Vero solo per una lista la cui uscita dall'indice è stata confermata. */
+    val m3uRemoved: Boolean = false,
     /**
      * Archivio WebDAV (solo per [SourceType.ARCHIVE]). Utente e password
      * restano nel blob cifrato dell'archivio: qui non si duplicano.
@@ -230,7 +236,7 @@ object Sources {
      */
     fun m3uPageOrder(sources: List<Source>): List<Source> =
         sources
-            .filter { it.type == SourceType.M3U }
+            .filter { it.type == SourceType.M3U && !it.m3uRemoved }
             .sortedWith(
                 compareBy<Source> { if (it.enabled) 0 else 1 }
                     .thenBy { labelNumber(it.label) ?: Int.MAX_VALUE }
@@ -246,7 +252,8 @@ object Sources {
         // Solo le liste visibili (con indirizzo) prendono una posizione: le
         // righe rimaste senza indirizzo sono nascoste e restano come sono,
         // pronte se la lista tornasse.
-        val page = m3uPageOrder(sources.filter { it.m3uUrl != null })
+        val visible = sources.filter { it.m3uUrl != null && !it.m3uRemoved }
+        val page = m3uPageOrder(visible)
         if (page.isEmpty()) return sources
         val labels = page.withIndex().associate { (index, source) ->
             source.id to "$M3U_LABEL_PREFIX${index + 1}"

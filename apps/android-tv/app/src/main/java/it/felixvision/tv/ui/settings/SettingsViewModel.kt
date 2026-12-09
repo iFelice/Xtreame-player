@@ -18,6 +18,7 @@ import it.felixvision.tv.data.protection.ProtectedSession
 import it.felixvision.tv.data.log.IssueEntry
 import it.felixvision.tv.data.log.IssueLog
 import it.felixvision.tv.data.sources.M3uErrorRow
+import it.felixvision.tv.data.sources.RemovalAction
 import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.Sources
 import it.felixvision.tv.data.sources.SourceType
@@ -141,6 +142,19 @@ data class SettingsUiState(
     val noveltyRows: List<M3uNoveltyRow> = emptyList(),
     /** Esito dell'ultima azione sulla verifica, da mostrare per un momento. */
     val noveltyMessage: String? = null,
+    /**
+     * Sezione **"Liste non più nell'indice"**: la proposta di rimozione da
+     * confermare (`null` quando non c'è niente da chiedere). È una conferma
+     * distinta da [noveltyRows], che riguarda le voci dentro una lista.
+     */
+    val removalRow: M3uRemovalRow? = null,
+    /** Esito dell'ultima azione sulla rimozione. */
+    val removalMessage: String? = null,
+    /**
+     * Nomi delle liste già confermate fuori indice: restano righe della pagina
+     * (con interruttore e dati intatti) ma non entrano nel catalogo.
+     */
+    val removedNames: List<String> = emptyList(),
 ) {
     val isDownloadingUpdate: Boolean
         get() = updateStatus is AppUpdateStatus.Downloading
@@ -703,12 +717,91 @@ class SettingsViewModel(
         val listsVisible = container.sourceRepository.listsVisible()
         _ui.update { it.copy(sources = sources, m3uErrors = errors, listsVisible = listsVisible) }
         refreshNoveltyRows()
+        refreshRemovalRow()
     }
 
     /**
      * Rilegge lo stato dello storico di ogni lista e riempie il pannello.
      * Volutamente passivo: legge la copia in memoria o su disco, non scarica.
      */
+    /**
+     * Legge la proposta di rimozione dal servizio (copia su disco compresa) e la
+     * trasforma nella riga del pannello. Volutamente passiva: non scarica.
+     */
+    private suspend fun refreshRemovalRow() {
+        val pending = runCatching { container.m3uSourceService.pendingRemoval.value }.getOrNull()
+        val names = runCatching { container.m3uSourceService.pendingRemovalNames() }
+            .getOrDefault(emptyList())
+        val removed = runCatching {
+            // Etichetta e nome, come le altre righe: la posizione (`M2`) resta
+            // quella che la lista aveva, così l'elenco non si rinumera sotto gli
+            // occhi di chi guarda.
+            val urls = container.m3uSourceService.removedListUrls().toSet()
+            val stored = container.sourceRepository.storedM3uSources()
+            val names = Sources.displayNames(stored)
+            stored
+                .filter { it.m3uUrl != null && it.m3uUrl in urls }
+                .map { source -> "${source.label}${Sources.LABEL_SEPARATOR}${names[source.id] ?: source.label}" }
+        }.getOrDefault(emptyList())
+        val row = pending?.let { proposal ->
+            M3uRemovalPanel.row(
+                titles = names,
+                count = proposal.removed.size,
+                proposedAt = proposal.proposedAtMillis.takeIf { it > 0L }
+                    ?.let { millis -> formatMoment(millis) }
+                    .orEmpty(),
+                fingerprint = proposal.fingerprint,
+                suspect = proposal.suspect,
+            )
+        }
+        _ui.update { it.copy(removalRow = row, removedNames = removed) }
+    }
+
+    /** Data e ora locali di un istante, per datare la verifica. */
+    private fun formatMoment(millis: Long): String =
+        java.time.Instant.ofEpochMilli(millis)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+
+    /** Conferma la rimozione **esaminata**: vale solo per quell'impronta. */
+    fun confirmRemoval(fingerprint: String) {
+        viewModelScope.launch {
+            val action = runCatching {
+                container.m3uSourceService.confirmRemoval(fingerprint)
+            }.getOrElse { RemovalAction.Unavailable(it.message.orEmpty()) }
+            _ui.update { it.copy(removalMessage = removalActionText(action)) }
+            if (action is RemovalAction.Applied) {
+                container.sourceRepository.notifyChanged()
+                runCatching { container.m3uIssueCollector.refresh() }
+            }
+            refreshSources()
+        }
+    }
+
+    /** Annulla la verifica: niente cambia, le liste restano attive. */
+    fun dismissRemoval() {
+        viewModelScope.launch {
+            runCatching { container.m3uSourceService.dismissRemoval() }
+            _ui.update { it.copy(removalMessage = M3uRemovalPanel.DISMISS_DONE) }
+            runCatching { container.m3uIssueCollector.refresh() }
+            refreshSources()
+        }
+    }
+
+    private fun removalActionText(action: RemovalAction): String = when (action) {
+        is RemovalAction.Applied ->
+            if (action.removed == 1) {
+                "Fatto: 1 lista esce dal catalogo. Copia, storico, preferiti e scelte restano."
+            } else {
+                "Fatto: ${action.removed} liste escono dal catalogo. Copia, storico, preferiti e scelte restano."
+            }
+        RemovalAction.Stale -> M3uRemovalPanel.STALE
+        RemovalAction.NothingPending -> "Non c'è più niente da confermare."
+        is RemovalAction.Unavailable ->
+            if (action.reason.isBlank()) "Azione non disponibile adesso."
+            else "Azione non disponibile: ${action.reason}."
+    }
+
     private suspend fun refreshNoveltyRows() {
         val sources = runCatching { container.sourceRepository.sources() }.getOrDefault(emptyList())
         val names = Sources.displayNames(sources)

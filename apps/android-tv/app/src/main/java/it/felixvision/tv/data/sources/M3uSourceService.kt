@@ -14,6 +14,8 @@ import it.felixvision.tv.data.m3u.M3uDirectListStore
 import it.felixvision.tv.data.m3u.M3uIndex
 import it.felixvision.tv.data.m3u.M3uIndexCache
 import it.felixvision.tv.data.m3u.M3uIndexIntegrity
+import it.felixvision.tv.data.m3u.M3uRemovalRules
+import it.felixvision.tv.data.m3u.M3uRemovalStore
 import it.felixvision.tv.data.m3u.M3uIndexResolution
 import it.felixvision.tv.data.m3u.M3uIndexResult
 import it.felixvision.tv.data.m3u.M3uLibrary
@@ -62,6 +64,23 @@ data class ReadOutcome(
     val decision: ReadDecision? = null,
 )
 
+/**
+ * Esito di una conferma di rimozione.
+ *
+ * - [Applied] le liste esaminate escono dal catalogo (copia, storico e scelte
+ *   restano su disco);
+ * - [Stale] l'indice è cambiato dopo l'anteprima: non è stato applicato niente,
+ *   la verifica va rifatta;
+ * - [NothingPending] non c'era niente da confermare;
+ * - [Unavailable] il meccanismo non è disponibile (nessuna proposta salvata).
+ */
+sealed interface RemovalAction {
+    data class Applied(val removed: Int) : RemovalAction
+    data object Stale : RemovalAction
+    data object NothingPending : RemovalAction
+    data class Unavailable(val reason: String) : RemovalAction
+}
+
 /** Errore da mostrare in una riga non bloccante, legato a una sorgente. */
 data class M3uSourceError(
     val sourceId: String,
@@ -108,6 +127,12 @@ class M3uSourceService(
      */
     private val directListStore: M3uDirectListStore? = null,
     /**
+     * Proposta di rimozione delle liste uscite dall'indice: finché non viene
+     * confermata niente esce dalle sorgenti. Facoltativo: senza, l'elenco
+     * segue la risposta come prima.
+     */
+    private val removalStore: M3uRemovalStore? = null,
+    /**
      * Storico delle date. Facoltativo: senza, le voci M3U restano senza data e
      * nessuna è una novità, esattamente come prima di questa funzione.
      */
@@ -138,6 +163,16 @@ class M3uSourceService(
 
     /** Ultimo indice delle date per sorgente (`m3u_…`). */
     val dateIndices: StateFlow<Map<String, M3uDateIndex>> = _dateIndices.asStateFlow()
+
+    /**
+     * Liste sparite dall'indice in attesa di conferma: `null` quando non c'è
+     * niente da chiedere. È lo stato che Log, pagina Liste M3U e catalogo
+     * leggono; cambia solo dentro [prepare]/[confirmRemoval].
+     */
+    private val _pendingRemoval = MutableStateFlow<M3uRemovalRules.Pending?>(null)
+
+    /** Proposta di rimozione in sospeso, `null` se non c'è. */
+    val pendingRemoval: StateFlow<M3uRemovalRules.Pending?> = _pendingRemoval.asStateFlow()
 
     private val _indexError = MutableStateFlow<String?>(null)
 
@@ -217,6 +252,16 @@ class M3uSourceService(
         // Il registro vive in memoria: a ogni avvio riparte vuoto. Le voci già
         // riconosciute come lista diretta tornano da qui, senza rete.
         if (registry.directLists().isEmpty()) restoreDirectLists(snapshot)
+        // Liste uscite dall'indice **confermate**: restano fuori dal catalogo
+        // anche quando la risoluzione non c'è (registro vuoto all'avvio). Senza
+        // questa traccia una lista non ancora risolta in questa sessione
+        // sembrerebbe uscita dall'indice.
+        restoreConfirmedRemovals()
+        // Proposta salvata: si mostra subito, anche se la risoluzione non è
+        // dovuta adesso (Log e Impostazioni devono dire cosa è in attesa).
+        if (_pendingRemoval.value == null) {
+            _pendingRemoval.value = withContext(io) { removalStore?.load() }
+        }
         val due = M3uRefreshSchedule.shouldRefresh(snapshot?.fetchedAtMillis, clock.nowMillis())
         val mustResolve = M3uIndexResolution.mustResolveNow(
             hasConfiguredEntries = true,
@@ -224,7 +269,11 @@ class M3uSourceService(
             knownLists = registry.playlists(),
         )
         if (!forceRefresh && !due && !mustResolve) {
-            return false
+            // Niente da leggere: l'elenco delle liste è quello riportato dal
+            // registro o dalla copia, e una lista **confermata fuori indice**
+            // deve restare fuori. Le altre non si toccano: non sono "uscite
+            // dall'indice", sono solo non ancora risolte in questa sessione.
+            return syncConfirmedRemovals()
         }
         indexAttempted = true
         val knownDirect = registry.directLists().toSet()
@@ -238,15 +287,15 @@ class M3uSourceService(
                 }
                 .awaitAll()
         }
-        // Controllo sull'integrità dell'elenco: un indice raggiungibile che
-        // rimpicciolisce di colpo (o che resta senza liste dopo averne avute) è
-        // più probabilmente troncato, o una pagina d'errore servita con 200, che
-        // una scelta. Lo stato è esplicito, non dedotto dal contenuto: la regola
-        // non si aggira con un file costruito ad arte.
+        // Diagnosi dell'integrità: un indice raggiungibile che rimpicciolisce di
+        // colpo (o che resta senza liste dopo averne avute) è più probabilmente
+        // troncato, o una pagina d'errore servita con 200, che una scelta. Lo
+        // stato è esplicito, non dedotto dal contenuto.
         //
-        // La prima lettura corta non tocca niente; la seconda, indipendente, la
-        // conferma e viene accettata ([M3uIndexIntegrity.confirmed]). Così una
-        // lista tolta davvero sparisce un giro dopo, un file arrivato male no.
+        // La diagnosi **non** decide: un elenco più corto non viene accettato
+        // dopo due letture uguali (due letture uguali dimostrano che la risposta
+        // si ripete, non che sia completa). Togliere una lista conosciuta
+        // richiede la conferma dell'utente sull'anteprima ([M3uRemovalRules]).
         val previousSuspicious = snapshot?.suspicious.orEmpty()
         val shrinkCandidates = raw.mapNotNull { resolution ->
             resolution.entry.takeIf {
@@ -257,9 +306,10 @@ class M3uSourceService(
                 )
             }
         }.toSet()
-        val suspicious = shrinkCandidates.filterTo(HashSet()) { entry ->
-            !M3uIndexIntegrity.confirmed(previousSuspicious[entry] ?: 0)
-        }
+        // Nessuna soglia e nessuna auto-conferma: un elenco più corto resta
+        // sospetto (e quindi nessuna rimozione viene dedotta da quella voce)
+        // finché l'utente non conferma l'anteprima.
+        val suspicious = shrinkCandidates
         val resolutions = raw.map { resolution ->
             if (resolution.entry in suspicious) {
                 resolution.copy(
@@ -271,23 +321,85 @@ class M3uSourceService(
                 resolution
             }
         }
-        _indexError.value = resolutions.mapNotNull { it.error }.firstOrNull()
+        // Errore dell'indice: la frase dice **quale** dei tre casi è — rete,
+        // contenuto non valido, risposta incompleta — perché l'utente deve poter
+        // distinguerli senza aprire il Log.
+        _indexError.value = resolutions.mapNotNull { it.error }.firstOrNull()?.let { message ->
+            when {
+                message == M3uIndexIntegrity.SHRUNK_MESSAGE -> message
+                message.contains("non contiene indirizzi") -> message
+                message.contains("righe non valide") -> message
+                message.contains("non è un testo valido") -> message
+                message.contains("supera i 64 KB") -> message
+                else -> "Non raggiungibile: $message (si usa la copia salvata)"
+            }
+        }
         rememberDirectLists(resolutions)
-        // Elenco effettivo. Regola unica: **niente sparisce** finché non è tutto
-        // pulito — ogni voce ha risposto, nessun elenco è sospetto. In quel caso
-        // vale l'elenco letto (anche se è vuoto); in ogni altro caso si tiene
-        // tutto quello che si conosceva già, più quello che si è appena letto.
-        // Così un file troncato, una pagina d'errore o un errore di rete non
-        // possono togliere una sorgente, e non serve ricordarsi un caso per uno.
+        // Lettura **pulita per forma**: ogni voce ha risposto e nessuna risposta
+        // era troncata o con righe non valide. Solo in quel caso si può parlare
+        // di "quali liste contiene l'indice"; con rete giù o contenuto malformato
+        // non c'è nessuna rimozione da proporre.
+        //
+        // Una lettura pulita ma **molto più corta** delle precedenti produce una
+        // proposta lo stesso — perché non si può escludere che l'indice sia stato
+        // davvero ridotto — ma la proposta porta `suspect` e lo dice a chi la
+        // legge: potrebbe essere un file arrivato a metà.
+        val cleanRead = resolutions.isNotEmpty() &&
+            resolutions.all { it.answered } &&
+            // Un contenuto in dubbio per forma (riga non valida, troncatura) non
+            // è una lettura pulita nemmeno se la voce ha risposto: da lì non si
+            // deduce nessuna rimozione.
+            resolutions.all { it.warning == null }
         val current = LinkedHashSet<String>()
         for (resolution in resolutions) current += resolution.playlists
+        val confirmed = registry.confirmedRemovedLists()
         val known = LinkedHashSet<String>()
         known += registry.playlists()
         known += snapshot?.entries.orEmpty().values.flatten()
-        val canReplace = resolutions.isNotEmpty() &&
-            suspicious.isEmpty() &&
-            resolutions.all { it.answered }
-        val effective = if (canReplace) current.toList() else (known + current).toList()
+        // Una lista già uscita dall'indice (confermata) non va riproposta: non
+        // è un fatto nuovo, la sua riga è già nel suo posto.
+        known -= confirmed.toSet()
+        // Elenco di lavoro: con una lettura pulita è quello letto; altrimenti si
+        // tiene tutto quello che si conosceva, più quello che si è appena letto.
+        val effective = if (cleanRead) current.toList() else (known + current).toList()
+        // Rimozioni: nessuna soglia e nessuna auto-conferma. Una lista conosciuta
+        // che la lettura pulita non contiene è una **proposta**, non un fatto: due
+        // letture identiche dimostrano che la risposta si ripete, non che sia
+        // completa. Resta fuori dall'elenco solo dopo un OK esplicito.
+        val removal = if (cleanRead) {
+            M3uRemovalRules.removed(known, current)
+        } else {
+            // Lettura non pulita (rete, contenuto malformato, troncato): non c'è
+            // nessuna rimozione da proporre. La proposta di prima resta com'era —
+            // ma se nel frattempo la lista è tornata nei dati noti non la si
+            // ripropone.
+            (removalStore?.let { withContext(io) { it.load() } }?.removed.orEmpty())
+                .filter { it !in current }
+        }
+        val pending = if (removal.isEmpty()) {
+            null
+        } else {
+            M3uRemovalRules.Pending(
+                removed = removal,
+                proposedAtMillis = _pendingRemoval.value
+                    ?.takeIf { it.removed == removal }
+                    ?.proposedAtMillis
+                    ?: clock.nowMillis(),
+                fingerprint = M3uRemovalRules.fingerprint(current + removal),
+                suspect = suspicious.isNotEmpty(),
+            )
+        }
+        // Liste confermate che l'indice contiene di nuovo: rientrano nel
+        // catalogo con lo stato che avevano (la riga non è mai stata toccata,
+        // quindi una lista spenta resta spenta).
+        if (cleanRead) markReturnedToIndex(confirmed, current)
+        val held = pending?.removed.orEmpty().toSet()
+        // Le liste in attesa restano attive: la copia su disco è ancora valida e
+        // togliere il catalogo prima della conferma sarebbe una rimozione di
+        // fatto. Il registro è la sola fonte delle sorgenti
+        // ([EncryptedSourceStore]), quindi le si aggiunge lì.
+        val visible = LinkedHashSet(effective)
+        visible += held
         // Si salva solo un elenco non ambiguo: uno sospetto o incompleto non
         // diventa la copia di domani, e la voce in dubbio conserva le liste di
         // ieri (così la lettura successiva confronta ancora con quelle).
@@ -300,16 +412,14 @@ class M3uSourceService(
             }
             resolution.entry to value
         }.filterValues { it.isNotEmpty() }
+        // Il contatore delle letture sospette serve solo a documentare quante
+        // volte di fila lo stesso elenco corto è stato visto: non fa più scattare
+        // nessuna accettazione automatica.
         val suspiciousCounts = resolutions.mapNotNull { resolution ->
             val previousCount = previousSuspicious[resolution.entry] ?: 0
-            val inDoubt = raw.first { it.entry == resolution.entry }.let { it.entry in suspicious }
+            val inDoubt = resolution.entry in suspicious
             when {
-                // Ancora in dubbio: si conta la lettura.
                 inDoubt -> resolution.entry to (previousCount + 1)
-                // Il dubbio decade quando la voce risponde e l'elenco non è più
-                // sospetto (confermato o tornato coerente). Un errore di rete,
-                // invece, non lo cancella: la prossima lettura confronterà
-                // ancora con le liste di ieri.
                 resolution.answered -> null
                 else -> previousCount.takeIf { it > 0 }?.let { resolution.entry to it }
             }
@@ -325,18 +435,135 @@ class M3uSourceService(
                 )
             }
         }
-        val previous = registry.playlists()
-        // Tutte le voci hanno risposto **e** nessuna è sospetta: anche un elenco
-        // vuoto è una risposta vera (indice intenzionalmente vuoto) e non va
-        // coperto con le liste di prima. In ogni altro caso si tiene l'ultima
-        // copia buona, come sempre.
-        if (canReplace) {
-            registry.replaceResolved(effective.toList())
-        } else {
-            registry.update(effective.toList())
+        withContext(io) {
+            removalStore?.save(pending ?: M3uRemovalRules.Pending())
         }
-        return registry.playlists() != previous
+        _pendingRemoval.value = pending
+        val previous = registry.playlists()
+        // Con una lettura pulita l'elenco scritto è esattamente quello letto
+        // (le rimozioni in attesa restano fuori dall'indice **conosciuto** e
+        // vengono aggiunte a parte al catalogo): così un indice svuotato per
+        // scelta non resta bloccato, e le liste in attesa non si confondono con
+        // quelle davvero presenti. Negli altri casi si tiene tutto il noto.
+        if (cleanRead) {
+            registry.replaceResolved(visible.toList())
+        } else {
+            registry.update(visible.toList())
+        }
+        return syncConfirmedRemovals() || registry.playlists() != previous
     }
+
+    /**
+     * Rilegge la proposta di rimozione salvata (per esempio all'avvio, prima
+     * della prima risoluzione). Non scarica e non decide: pubblica quello che
+     * c'è, così Log e Impostazioni lo mostrano subito.
+     */
+    suspend fun loadPendingRemoval() {
+        val store = removalStore ?: return
+        _pendingRemoval.value = withContext(io) { store.load() }
+        restoreConfirmedRemovals()
+    }
+
+    /** Riporta nel registro le liste la cui uscita dall'indice è confermata. */
+    private suspend fun restoreConfirmedRemovals() {
+        val store = removalStore ?: return
+        val removed = withContext(io) { store.loadConfirmed() }
+        registry.markConfirmedRemoved(removed.urls)
+    }
+
+    /**
+     * [urls] tornano nell'indice: escono dai confermati e rientrano nel catalogo
+     * con lo stato abilitato o disabilitato che avevano.
+     */
+    private suspend fun markReturnedToIndex(confirmed: List<String>, current: Collection<String>) {
+        val store = removalStore ?: return
+        if (confirmed.isEmpty()) return
+        val back = confirmed.filter { url -> current.any { it.trim() == url } }
+        if (back.isEmpty()) return
+        val stored = withContext(io) { store.loadConfirmed() }
+        val remaining = M3uRemovalRules.clearRemoved(stored.urls, back)
+        withContext(io) {
+            store.saveConfirmed(
+                M3uRemovalRules.Removed(urls = remaining, removedAtMillis = stored.removedAtMillis),
+            )
+        }
+        registry.markConfirmedRemoved(remaining)
+    }
+
+    /**
+     * Toglie dal registro le liste la cui uscita dall'indice è confermata e che
+     * una risoluzione non ha rimesso (non sono tornate). Torna `true` se
+     * l'elenco è cambiato, così la UI sa che deve ricaricare.
+     */
+    private fun syncConfirmedRemovals(): Boolean {
+        val confirmed = registry.confirmedRemovedLists()
+        if (confirmed.isEmpty()) return false
+        val current = registry.playlists()
+        if (current.isEmpty()) return false
+        val held = confirmed.toHashSet()
+        val kept = current.filter { it !in held }
+        if (kept.size == current.size) return false
+        registry.replaceResolved(kept)
+        return true
+    }
+
+    /** Indirizzi delle liste confermate fuori indice (mai mostrati, solo confronti). */
+    fun removedListUrls(): List<String> = registry.confirmedRemovedLists()
+
+    /** Liste confermate fuori indice: righe da mostrare in "Non più nell'indice". */
+    fun removedNames(): List<String> =
+        registry.confirmedRemovedLists().map { Sources.fileNameOf(it) }.distinct().sorted()
+
+    /**
+     * Conferma la rimozione delle liste esaminate: vale **solo** per la proposta
+     * con quell'impronta. Se l'indice è cambiato nel frattempo la conferma non
+     * si applica (`Stale`) e serve una nuova verifica.
+     *
+     * Cosa tocca: l'elenco delle liste conosciute (le confermate escono dal
+     * catalogo). Cosa **non** tocca: la copia su disco della lista, lo storico
+     * delle date, preferiti e avanzamento, l'interruttore "Mostra". Una lista
+     * riabilitata in futuro riprende il suo stato salvato.
+     */
+    suspend fun confirmRemoval(fingerprint: String): RemovalAction = mutex.withLock {
+        val store = removalStore ?: return@withLock RemovalAction.Unavailable("nessuna proposta")
+        val pending = withContext(io) { store.load() } ?: return@withLock RemovalAction.NothingPending
+        if (!M3uRemovalRules.matches(pending, fingerprint)) {
+            return@withLock RemovalAction.Stale
+        }
+        // Applica: il registro non contiene più quelle liste. Con un registro
+        // ancora vuoto non c'è niente da togliere (e non si deve inventare).
+        val known = registry.playlists()
+        val remaining = known.filter { it !in pending.removed.toSet() }
+        if (known.isNotEmpty()) registry.replaceResolved(remaining)
+        // Da qui in poi le liste sono "Non più nell'indice": la riga resta, con
+        // copia, storico, preferiti e interruttore. Il registro le tiene fuori
+        // dal catalogo anche dopo un riavvio.
+        val stored = withContext(io) { store.loadConfirmed() }
+        val merged = M3uRemovalRules.addRemoved(stored.urls, pending.removed)
+        withContext(io) {
+            store.saveConfirmed(
+                M3uRemovalRules.Removed(urls = merged, removedAtMillis = clock.nowMillis()),
+            )
+        }
+        registry.markConfirmedRemoved(merged)
+        withContext(io) { store.save(M3uRemovalRules.Pending()) }
+        _pendingRemoval.value = null
+        RemovalAction.Applied(pending.removed.size)
+    }
+
+    /**
+     * Annulla la proposta **senza** toccare le liste: la verifica verrà rifatta
+     * alla prossima lettura completa. Serve a togliere di mezzo una proposta
+     * sbagliata (per esempio un indice servito per metà) senza confermarla.
+     */
+    suspend fun dismissRemoval() = mutex.withLock {
+        withContext(io) { removalStore?.save(M3uRemovalRules.Pending()) }
+        _pendingRemoval.value = null
+    }
+
+    /** Nomi dei file delle liste in attesa, per Log e interfaccia (mai indirizzi). */
+    fun pendingRemovalNames(): List<String> =
+        _pendingRemoval.value?.removed.orEmpty().map { Sources.fileNameOf(it) }.sorted()
 
     /**
      * Catalogo delle liste abilitate, scaricato in parallelo: al massimo
@@ -631,6 +858,19 @@ class M3uSourceService(
         indexError.value?.let { message ->
             rows += M3uErrorRow(sourceId = INDEX_SOURCE_ID, title = INDEX_ROW_TITLE, message = message)
         }
+        // Rimozione da confermare: è uno stato diverso dall'errore (non è un
+        // guasto, è una domanda per l'utente) e ha la sua riga, con i nomi.
+        val pending = _pendingRemoval.value
+        if (pending != null && !pending.isEmpty()) {
+            rows += M3uErrorRow(
+                sourceId = REMOVAL_SOURCE_ID,
+                title = REMOVAL_ROW_TITLE,
+                message = M3uRemovalRules.logMessage(
+                    pending.removed.map { Sources.fileNameOf(it) },
+                    suspect = pending.suspect,
+                ),
+            )
+        }
         return rows
     }
 
@@ -652,8 +892,11 @@ class M3uSourceService(
      */
     fun permanentErrorRows(sources: List<Source>): List<M3uErrorRow> =
         errorRows(sources).filter { row ->
-            row.sourceId != INDEX_SOURCE_ID &&
-                (retryAttempts[row.sourceId] ?: 0) >= retryDelaysMillis.size
+            // La proposta di rimozione non è un errore con tentativi: c'è
+            // finché c'è qualcosa da confermare.
+            row.sourceId == REMOVAL_SOURCE_ID ||
+                (row.sourceId != INDEX_SOURCE_ID &&
+                    (retryAttempts[row.sourceId] ?: 0) >= retryDelaysMillis.size)
         }
 
     /** Toglie le righe di errore (per esempio dopo un aggiornamento riuscito). */
@@ -817,7 +1060,12 @@ class M3uSourceService(
         val byEntry = resolutions.associateBy { it.entry }
         // Le voci che hanno risposto decidono: chi ora è un indice esce
         // dall'elenco. Chi non ha risposto resta com'era (rete giù).
+        val removedConfirmed = registry.confirmedRemovedLists()
         val kept = previous.filter { entry ->
+            // Una voce la cui lista è uscita dall'indice con conferma non torna
+            // "lista diretta": altrimenti `playlists()` la rimetterebbe nel
+            // catalogo solo perché la sua copia è ancora su disco.
+            if (entry in removedConfirmed) return@filter false
             val resolution = byEntry[entry]
             resolution == null || !resolution.answered || resolution.directList
         }
@@ -839,5 +1087,14 @@ class M3uSourceService(
 
         /** Titolo della riga d'errore dell'indice. */
         const val INDEX_ROW_TITLE = "Indice delle liste"
+
+        /**
+         * Identificativo della riga "liste rimosse da confermare": non è una
+         * sorgente ma uno stato, e non è un errore dell'indice.
+         */
+        const val REMOVAL_SOURCE_ID = "removals"
+
+        /** Titolo della riga delle liste in attesa di conferma. */
+        const val REMOVAL_ROW_TITLE = "Liste non più nell'indice"
     }
 }

@@ -78,8 +78,14 @@ internal fun M3uListsPage(
     onToggle: (String, Boolean) -> Unit = { _, _ -> },
     onMoveUp: (String) -> Unit = {},
     onMoveDown: (String) -> Unit = {},
+    /** Nomi delle liste confermate fuori indice (sezione in fondo alla pagina). */
+    removedNames: List<String> = emptyList(),
     noveltyRows: List<M3uNoveltyRow> = emptyList(),
     noveltyMessage: String? = null,
+    removalRow: M3uRemovalRow? = null,
+    removalMessage: String? = null,
+    onConfirmRemoval: (String) -> Unit = {},
+    onDismissRemoval: () -> Unit = {},
     onConfirmNovelty: (String, String) -> Unit = { _, _ -> },
     onAlignNoveltyClock: (String) -> Unit = {},
     onRecheckNovelty: (String) -> Unit = {},
@@ -207,6 +213,20 @@ internal fun M3uListsPage(
             }
         }
 
+        // Liste uscite dall'indice e non ancora confermate: restano attive e sono
+        // una conferma **distinta** da quella dello storico delle date.
+        if (removalRow != null) {
+            item(key = "removal") {
+                M3uRemovalCard(
+                    row = removalRow,
+                    message = removalMessage,
+                    scale = scale,
+                    onConfirm = { onConfirmRemoval(removalRow.fingerprint) },
+                    onDismiss = onDismissRemoval,
+                )
+            }
+        }
+
         // Pannello "Storico delle date": compare solo quando c'è qualcosa da
         // chiedere, così la pagina resta la stessa quando va tutto bene.
         if (noveltyRows.isNotEmpty()) {
@@ -252,6 +272,36 @@ internal fun M3uListsPage(
                 )
             }
         }
+
+        // Liste già confermate fuori indice: restano righe della pagina, con i
+        // loro dati al sicuro e nessun interruttore che le riporti nel catalogo.
+        if (removedNames.isNotEmpty()) {
+            item(key = "removed_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(scale.dp(4f))) {
+                    Text(
+                        text = M3uRemovalPanel.REMOVED_SECTION_TITLE,
+                        color = FvpColors.TextPrimary,
+                        fontSize = scale.sp(18f),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("settings_m3u_removed_title"),
+                    )
+                    Text(
+                        text = M3uRemovalPanel.REMOVED_SECTION_NOTE,
+                        color = FvpColors.TextSecondary,
+                        fontSize = scale.settingsRowText,
+                        modifier = Modifier.testTag("settings_m3u_removed_note"),
+                    )
+                    for (name in removedNames) {
+                        Text(
+                            text = name,
+                            color = FvpColors.TextSecondary,
+                            fontSize = scale.settingsRowText,
+                            modifier = Modifier.testTag("settings_m3u_removed_name"),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     val menuSource = menuFor?.let { id -> lists.firstOrNull { it.id == id } }
@@ -274,6 +324,103 @@ internal fun M3uListsPage(
             },
             onDismiss = { menuFor = null },
         )
+    }
+}
+
+/**
+ * Riquadro delle **liste non più nell'indice**: dice quali sono, cosa fa la
+ * conferma e cosa fa l'annullamento, e offre le due azioni.
+ *
+ * Non è lo stesso pannello dello storico: quello riguarda le **voci dentro una
+ * lista** (quali film sono nuovi, quali date si spostano), questo riguarda
+ * **l'elenco delle liste** (quali liste fa ancora parte dell'indice). La
+ * spiegazione è scritta nel riquadro, così non serve ricordarla.
+ */
+@Composable
+private fun M3uRemovalCard(
+    row: M3uRemovalRow,
+    message: String?,
+    scale: UiScale,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fvpGlassPanel(scale, 12f)
+            .padding(horizontal = scale.dp(16f), vertical = scale.dp(12f))
+            .testTag("settings_m3u_removal_card"),
+        verticalArrangement = Arrangement.spacedBy(scale.dp(6f)),
+    ) {
+        Text(
+            text = M3uRemovalPanel.SECTION_TITLE,
+            color = FvpColors.TextPrimary,
+            fontSize = scale.sp(18f),
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.testTag("settings_m3u_removal_title"),
+        )
+        Text(
+            text = row.status,
+            color = FvpColors.TextPrimary,
+            fontSize = scale.settingsRowText,
+            modifier = Modifier.testTag("settings_m3u_removal_status"),
+        )
+        if (row.proposedAt.isNotEmpty()) {
+            Text(
+                text = "Verifica del ${row.proposedAt}",
+                color = FvpColors.TextSecondary,
+                fontSize = scale.settingsRowText,
+                modifier = Modifier.testTag("settings_m3u_removal_proposed_at"),
+            )
+        }
+        Text(
+            text = M3uRemovalPanel.NOT_THE_SAME_AS_NOVELTY,
+            color = FvpColors.TextSecondary,
+            fontSize = scale.settingsRowText,
+            modifier = Modifier.testTag("settings_m3u_removal_distinct_note"),
+        )
+        if (row.caution.isNotEmpty()) {
+            Text(
+                text = row.caution,
+                color = FvpColors.TextPrimary,
+                fontSize = scale.settingsRowText,
+                modifier = Modifier.testTag("settings_m3u_removal_caution"),
+            )
+        }
+        Text(
+            text = M3uRemovalPanel.CONFIRM_EXPLANATION,
+            color = FvpColors.TextSecondary,
+            fontSize = scale.settingsRowText,
+            modifier = Modifier.testTag("settings_m3u_removal_confirm_note"),
+        )
+        Text(
+            text = M3uRemovalPanel.DISMISS_EXPLANATION,
+            color = FvpColors.TextSecondary,
+            fontSize = scale.settingsRowText,
+            modifier = Modifier.testTag("settings_m3u_removal_dismiss_note"),
+        )
+        if (message != null) {
+            Text(
+                text = message,
+                color = FvpColors.TextPrimary,
+                fontSize = scale.settingsRowText,
+                modifier = Modifier.testTag("settings_m3u_removal_message"),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(scale.dp(8f))) {
+            FvpPrimaryButton(
+                text = M3uRemovalPanel.CONFIRM_LABEL,
+                onClick = onConfirm,
+                scale = scale,
+                modifier = Modifier.testTag("settings_m3u_removal_confirm"),
+            )
+            FvpSecondaryButton(
+                text = M3uRemovalPanel.DISMISS_LABEL,
+                onClick = onDismiss,
+                scale = scale,
+                modifier = Modifier.testTag("settings_m3u_removal_dismiss"),
+            )
+        }
     }
 }
 
