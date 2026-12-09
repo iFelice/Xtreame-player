@@ -1,6 +1,7 @@
 package it.felixvision.tv.ui.catalog
 
 import android.content.Context
+import it.felixvision.tv.data.m3u.M3uCategoryOrder
 import it.felixvision.tv.data.sources.SourceIds
 
 /**
@@ -62,12 +63,39 @@ class CategorySortStore(
     }
 
     /**
+     * Ordine di una categoria di **lista M3U**: due soli valori (date, ordine del
+     * file) e una chiave a parte, così un `added` già salvato per la stessa
+     * categoria Xtream non viene reinterpretato.
+     */
+    override fun m3uOrder(sourceId: String, section: String, categoryId: String): M3uCategoryOrder {
+        val stored = runCatching { preferences.getString(m3uKey(sourceId, section, categoryId), null) }.getOrNull()
+        return M3uCategoryOrder.fromStorage(stored)
+    }
+
+    override fun setM3uOrder(sourceId: String, section: String, categoryId: String, order: M3uCategoryOrder) {
+        runCatching {
+            preferences.edit()
+                .putString(m3uKey(sourceId, section, categoryId), M3uCategoryOrder.storageKey(order))
+                .apply()
+        }
+    }
+
+    /**
      * Chiave usata nelle preferenze, partizionata per sorgente:
      * `<section>_<sourceId>_<categoryId>`. Per S1 resta disponibile
      * [legacyKey], la chiave della versione precedente.
      */
     fun partitionedKey(sourceId: String, section: String, categoryId: String): String =
         "${section}_${sourceId}_$categoryId"
+
+    /**
+     * Chiave dell'ordine delle liste M3U, con la categoria nella forma **locale**
+     * (`m3u_cat_0`): `<section>_m3u_<sourceId>_<categoriaLocale>`. Il prefisso
+     * `m3u` la tiene distinta sia da [partitionedKey] sia da [legacyKey]:
+     * l'ordine delle liste non viene mai letto come un ordine Xtream.
+     */
+    fun m3uKey(sourceId: String, section: String, categoryId: String): String =
+        "${section}_m3u_${sourceId}_${SourceIds.localOf(categoryId)}"
 
     /** Chiave della versione precedente, senza sorgente (`<section>_<categoryId>`). */
     fun legacyKey(section: String, categoryId: String): String = "${section}_$categoryId"
@@ -122,6 +150,17 @@ interface CategorySortStorage {
     /** Salva l'ordine della categoria [categoryId] della sorgente [sourceId]. */
     fun set(sourceId: String, section: String, categoryId: String, sort: CatalogSort) =
         set(section, categoryId, sort)
+
+    /**
+     * Ordine di una categoria di lista M3U: date oppure ordine del file. È una
+     * scelta diversa da [CatalogSort] (le voci M3U non hanno anno), quindi ha il
+     * suo valore e la sua chiave.
+     */
+    fun m3uOrder(sourceId: String, section: String, categoryId: String): M3uCategoryOrder =
+        M3uCategoryOrder.DEFAULT
+
+    /** Salva l'ordine di una categoria di lista M3U. */
+    fun setM3uOrder(sourceId: String, section: String, categoryId: String, order: M3uCategoryOrder) = Unit
 }
 
 /**
@@ -147,6 +186,15 @@ class InMemoryCategorySortStore : CategorySortStorage {
         values[key(sourceId, section, categoryId)] = sort
     }
 
+    override fun m3uOrder(sourceId: String, section: String, categoryId: String): M3uCategoryOrder =
+        m3u[key(sourceId, section, categoryId)] ?: M3uCategoryOrder.DEFAULT
+
+    override fun setM3uOrder(sourceId: String, section: String, categoryId: String, order: M3uCategoryOrder) {
+        m3u[key(sourceId, section, categoryId)] = order
+    }
+
+    private val m3u = mutableMapOf<String, M3uCategoryOrder>()
+
     private fun key(sourceId: String, section: String, categoryId: String): String =
         "${sourceId}_${section}_$categoryId"
 }
@@ -157,6 +205,25 @@ class InMemoryCategorySortStore : CategorySortStorage {
  */
 internal fun readCategorySort(categoryId: String, section: String, store: CategorySortStorage?): CatalogSort =
     store?.sort(section, categoryId) ?: CatalogSort.DEFAULT
+
+/**
+ * Ordine di una categoria di lista M3U: dall'archivio passato dalla sezione o,
+ * se manca, quello predefinito (date).
+ */
+internal fun readM3uOrder(categoryId: String, section: String, store: CategorySortStorage?): M3uCategoryOrder {
+    if (store == null) return M3uCategoryOrder.DEFAULT
+    return store.m3uOrder(SourceIds.sourceOf(categoryId).orEmpty(), section, categoryId)
+}
+
+/** Salva l'ordine di una categoria di lista M3U nell'archivio disponibile. */
+internal fun writeM3uOrder(
+    categoryId: String,
+    section: String,
+    order: M3uCategoryOrder,
+    store: CategorySortStorage?,
+) {
+    store?.setM3uOrder(SourceIds.sourceOf(categoryId).orEmpty(), section, categoryId, order)
+}
 
 /** Salva l'ordinamento della categoria [categoryId] nell'archivio disponibile. */
 internal fun writeCategorySort(categoryId: String, section: String, sort: CatalogSort, store: CategorySortStorage?) {

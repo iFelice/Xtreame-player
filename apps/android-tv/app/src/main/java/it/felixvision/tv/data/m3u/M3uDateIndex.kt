@@ -25,7 +25,8 @@ import it.felixvision.tv.data.sources.SourceIds
  * limite noto e voluto: meglio una falsa novità che due contenuti diversi uniti.
  */
 class M3uDateIndex(
-    private val sourceId: String,
+    /** Sorgente della lista a cui appartiene l'indice (`m3u_…`). */
+    val sourceId: String,
     private val entries: List<M3uEntry>,
     private val state: M3uNoveltyState?,
     private val nowSeconds: Long,

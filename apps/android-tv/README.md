@@ -445,6 +445,14 @@ http://server.esempio/puntata-01.mp4
 - Le due date si usano separatamente: dentro la categoria ordina la
   pubblicazione, poi l'inserimento dichiarato; Novità guarda solo l'inserimento
   e il primo avvistamento locale (vedi `docs/M3U_NOVITA.md`).
+- Le categorie delle liste hanno **due** ordini, "Ordina: Data" (predefinito) e
+  "Ordina: Ordine del file": le voci senza data vanno in fondo, senza date
+  inventate, e la scelta è salvata per categoria in `fvp_sort` con la chiave
+  `vod_m3u_<sourceId>_<categoria>`, distinta da quella Xtream.
+- La categoria **NOVITÀ** di Film, con la sorgente "Liste M3U", raccoglie le
+  voci comparse dopo la baseline di tutte le liste e di tutte le categorie,
+  ordinate per primo inserimento; la Home ha la riga separata **NOVITÀ LISTE
+  M3U**. Le voci restano anche nelle loro categorie.
 
 Limiti noti, da tenere presenti quando si scrive una lista:
 
@@ -1055,8 +1063,12 @@ simulato e implementazioni finte per cifrario e preferenze:
 | `GridLeftEdgeFocusTest` | freccia sinistra nella griglia di Film e Serie: la pressione sposta di una colonna (dalla seconda alla prima), il rilascio dello stesso tocco non sposta più il focus sulla colonna delle categorie, il tocco unico si ferma sulla prima colonna e dal bordo sinistro la colonna delle categorie si apre ancora |
 | `NovitaCategoryTest` | la categoria locale è "NOVITÀ" (maiuscola accentata) e il menu laterale resta "Novità", oltre a ordine e filtro delle categorie |
 | `CatalogSortingTest` | ordinamento puro delle categorie: data di aggiunta in secondi e millisecondi, data assente in fondo, parità per identificativo decrescente, A-Z con maiuscole e accenti ("Èlite", "elite", "Zorro", "àmbito"), Anno dal campo `year`, dall'anno tra parentesi nel titolo e senza anno, serie con `lastModified` e `releaseDate`, ciclo dei tre ordini e preferenza per categoria con valore non valido che vale "aggiunta" (JVM, nessun emulatore) |
-| `CategorySortStoreTest` | preferenze `fvp_sort` vere in Robolectric: valore assente e valore non valido valgono "aggiunta", scelta riletta da una nuova istanza, chiavi `vod_<categoria>` e `series_<categoria>` distinte |
+| `CategorySortStoreTest` | preferenze `fvp_sort` vere in Robolectric: valore assente e valore non valido valgono "aggiunta", scelta riletta da una nuova istanza, chiavi `vod_<categoria>` e `series_<categoria>` distinte, ordine delle categorie M3U su chiave sua (`vod_m3u_<sourceId>_<categoria>`) che non tocca quella Xtream, ciclo a due valori date ↔ ordine del file |
 | `CatalogSortButtonTest` | pulsante di ordinamento in una categoria di Film e assente in NOVITÀ, OK che passa ad A-Z cambiando il primo titolo e lasciando il focus sul pulsante, ordine che resta uscendo e rientrando nella categoria mentre un'altra resta su "Aggiunti di recente", Freccia su dalla prima riga e Freccia giù dal pulsante, pulsante e preferenza distinti per le Serie (Robolectric, un solo `setContent` per test) |
+| `M3uDateIndexSetTest` | ordinamento e Novità con lo storico vero (JVM): pubblicazione in categoria, voce senza data in fondo, ordine del file sempre disponibile, primo inserimento che vince sulla pubblicazione, baseline mai nuova, due liste che non si contaminano, lista aggiunta oggi che non rende nuovi i film noti, lista senza storico che non produce novità |
+| `FilmSectionM3uOrderTest` | categorie M3U in Film (Robolectric): pulsante "Ordina: Data" che passa a "Ordina: Ordine del file" cambiando il primo titolo e salvando la scelta sulla chiave M3U, NOVITÀ delle liste senza pulsante e nell'ordine ricevuto, ordine Xtream della stessa categoria che non viene ereditato |
+| `NovitaM3uRowTest` | riga **NOVITÀ LISTE M3U** in Home (Robolectric): titolo e riga separati da quelli Xtream, ordine ricevuto, OK che riproduce subito senza scheda, stella e segno "visto", riga assente senza novità |
+| `VisibleContentM3uNoveltyTest` | filtro dei contenuti protetti **prima** del taglio (70 novità con 10 nascoste: restano 60 in Home e 120 in Film), ordine di primo inserimento non ricalcolato, sessione bloccata e archivio non letto senza novità, stesse istanze quando non c'è nulla di nascosto |
 | `MyChannelBulkEditTest` | selezione multipla pura: aggiunta in fondo nell'ordine di scelta con numerazione che continua dopo l'ultimo, canale già presente non duplicato, rimozione in blocco che ricompatta i numeri, interruttore per canale, per gruppo e per l'intero elenco, gruppi per categoria nell'ordine del catalogo con le categorie vuote saltate e i canali senza categoria in "Altri canali", spunte piena/parziale/assente del gruppo, pagina di rimozione che tiene l'ordine personale e lascia rimovibili i canali spariti dal catalogo (JVM, nessun emulatore) |
 | `StillWatchingTest` | "Stai ancora guardando?" puro: silenzio iniziale, avviso al via del terzo episodio automatico e non al secondo, tasto che azzera il conto degli episodi, due ore di riproduzione effettiva che chiedono una volta sola, pausa che non avanza, tasti sparsi che non azzerano le due ore, nuovo contenuto e chiusura del player che ripartono puliti, avanzamenti negativi ignorati (JVM, nessun emulatore) |
 

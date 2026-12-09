@@ -1,6 +1,7 @@
 package it.felixvision.tv.ui.catalog
 
 import android.content.Context
+import it.felixvision.tv.data.m3u.M3uCategoryOrder
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -59,6 +60,53 @@ class CategorySortStoreTest {
             .apply()
 
         assertEquals(CatalogSort.ADDED, store().sort(CategorySortStore.SECTION_VOD, "001"))
+    }
+
+    @Test
+    fun `l ordine di una categoria M3U ha la sua chiave e non tocca quella Xtream`() {
+        val categoryId = "m3u_1a2b:m3u_cat_0"
+        store().set(CategorySortStore.SECTION_VOD, "001", CatalogSort.AZ)
+        store().setM3uOrder("m3u_1a2b", CategorySortStore.SECTION_VOD, categoryId, M3uCategoryOrder.FILE)
+
+        // La stessa categoria M3U conserva l'ordine del file fra due avvii...
+        assertEquals(
+            M3uCategoryOrder.FILE,
+            store().m3uOrder("m3u_1a2b", CategorySortStore.SECTION_VOD, categoryId),
+        )
+        // ...e la categoria Xtream resta A-Z: due ordinamenti, due chiavi.
+        assertEquals(CatalogSort.AZ, store().sort(CategorySortStore.SECTION_VOD, "001"))
+        assertEquals(
+            "vod_m3u_m3u_1a2b_m3u_cat_0",
+            CategorySortStore.m3uKey("m3u_1a2b", "vod", categoryId),
+        )
+    }
+
+    @Test
+    fun `un ordine M3U assente o illeggibile vale date`() {
+        assertEquals(
+            M3uCategoryOrder.ADDED,
+            store().m3uOrder("m3u_1a2b", CategorySortStore.SECTION_VOD, "m3u_1a2b:m3u_cat_0"),
+        )
+        context()
+            .getSharedPreferences(CategorySortStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(CategorySortStore.m3uKey("m3u_1a2b", "vod", "m3u_1a2b:m3u_cat_0"), "boh")
+            .apply()
+
+        assertEquals(
+            M3uCategoryOrder.ADDED,
+            store().m3uOrder("m3u_1a2b", CategorySortStore.SECTION_VOD, "m3u_1a2b:m3u_cat_0"),
+        )
+    }
+
+    @Test
+    fun `gli ordini M3U sono due e il pulsante li alterna`() {
+        assertEquals(listOf("added", "file"), M3uCategoryOrder.entries.map { M3uCategoryOrder.storageKey(it) })
+        assertEquals(M3uCategoryOrder.FILE, M3uCategoryOrder.ADDED.next())
+        assertEquals(M3uCategoryOrder.ADDED, M3uCategoryOrder.FILE.next())
+        assertEquals(M3uCategoryOrder.ADDED, M3uCategoryOrder.DEFAULT)
+        assertEquals("Ordina: Data", M3uCategoryOrder.ADDED.buttonLabel())
+        assertEquals("Ordina: Ordine del file", M3uCategoryOrder.FILE.buttonLabel())
     }
 
     @Test

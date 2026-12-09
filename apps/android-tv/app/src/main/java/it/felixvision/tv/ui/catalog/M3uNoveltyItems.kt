@@ -2,6 +2,7 @@ package it.felixvision.tv.ui.catalog
 
 import it.felixvision.tv.data.catalog.VodStream
 import it.felixvision.tv.data.m3u.M3uDateIndex
+import it.felixvision.tv.data.m3u.M3uDateNovelty
 import it.felixvision.tv.data.sources.AggregatedCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,13 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * L'etichetta viene dalle sorgenti note, così un film di due liste si vede due
  * volte e ognuna resta riconoscibile (come già succede per le altre viste).
  */
-data class M3uNoveltyCandidate(
-    val stream: VodStream,
-    /** Sorgente della lista (`m3u_…`). */
-    val sourceId: String,
-    /** Secondi di primo inserimento/avvistamento: ordina Novità. */
-    val firstInsertionSeconds: Long,
-)
+typealias M3uNoveltyCandidate = M3uDateNovelty
 
 /** Novità M3U raccolte, pronte per essere mostrate. */
 data class M3uNoveltySelection(
@@ -62,6 +57,8 @@ object M3uNoveltyItems {
                     else -> CatalogTitles.compare(a.stream.name, b.stream.name)
                         .takeIf { it != 0 }
                         ?: a.stream.streamId.compareTo(b.stream.streamId)
+                            .takeIf { it != 0 }
+                        ?: a.ordinal.compareTo(b.ordinal)
                 }
             },
         )

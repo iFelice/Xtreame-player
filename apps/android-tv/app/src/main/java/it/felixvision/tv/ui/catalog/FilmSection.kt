@@ -53,6 +53,8 @@ import it.felixvision.tv.data.catalog.Category
 import it.felixvision.tv.data.catalog.VodInfoResponse
 import it.felixvision.tv.data.catalog.VodStream
 import it.felixvision.tv.data.favorites.FavoriteItem
+import it.felixvision.tv.data.m3u.M3uDateIndexSet
+import it.felixvision.tv.data.m3u.sortedM3uFilms
 import it.felixvision.tv.data.progress.ProgressKeys
 import it.felixvision.tv.data.progress.WatchProgress
 import it.felixvision.tv.data.sources.SourceIds
@@ -98,6 +100,18 @@ fun FilmSection(
     refocusTick: Int = 0,
     modifier: Modifier = Modifier,
     recentStreams: List<VodStream> = emptyList(),
+    /**
+     * Novità delle liste M3U, già senza i contenuti protetti e ordinate per
+     * primo inserimento: sono il contenuto della categoria NOVITÀ quando la
+     * sorgente mostrata è "Liste M3U". Vuote per Xtream, che usa [recentStreams].
+     */
+    m3uNovelties: List<VodStream> = emptyList(),
+    /**
+     * Date delle liste M3U: ordinano le categorie M3U (pubblicazione →
+     * inserimento dichiarato → primo avvistamento dopo la baseline). Vuote per
+     * le voci senza storico, che restano nell'ordine del file.
+     */
+    m3uDates: M3uDateIndexSet = M3uDateIndexSet.EMPTY,
     /** Stato della griglia: i test lo passano dall'esterno per pilotare lo scorrimento. */
     gridState: LazyGridState = rememberLazyGridState(),
     /**
@@ -185,30 +199,59 @@ fun FilmSection(
     // `sortVersion` cambia a ogni scelta dell'utente: è la chiave che fa
     // rileggere l'ordinamento salvato senza ripartire da zero a ogni fotogramma.
     var sortVersion by remember { mutableStateOf(0) }
+    // Due ordinamenti diversi convivono: le categorie Xtream usano CatalogSort
+    // (aggiunti, A-Z, anno), quelle delle liste M3U solo date o ordine del file.
+    // La scelta di una categoria M3U non tocca quella di Xtream: chiavi separate.
+    // La NOVITÀ delle liste non ha un identificativo `m3u_…`: è la categoria
+    // locale, quindi la sorgente scelta dice da dove arrivano le sue voci.
+    val m3uCategory = SourceIds.isScoped(debouncedCategoryId) ||
+        (selectedFilmSource == SectionSourceKeys.M3U_LISTS &&
+            debouncedCategoryId == NOVITA_CATEGORY_ID)
     val categorySort = remember(sortStorage, debouncedCategoryId, sortVersion) {
         readCategorySort(debouncedCategoryId, CategorySortStore.SECTION_VOD, sortStorage)
     }
+    val categoryOrder = remember(sortStorage, debouncedCategoryId, sortVersion) {
+        readM3uOrder(debouncedCategoryId, CategorySortStore.SECTION_VOD, sortStorage)
+    }
     var lastGridSort by remember { mutableStateOf(categorySort) }
-    val filtered = remember(streams, recentStreams, debouncedCategoryId, categorySort) {
-        sortedFilmsCategory(debouncedCategoryId, streams, recentStreams, categorySort)
+    var lastGridOrder by remember { mutableStateOf(categoryOrder) }
+    // Contenuto della categoria NOVITÀ: per Xtream i recenti dell'account, per
+    // le liste le voci comparse dopo la baseline (ordine già pronto).
+    val novitaStreams = if (selectedFilmSource == SectionSourceKeys.M3U_LISTS) {
+        m3uNovelties
+    } else {
+        recentStreams
+    }
+    val filtered = remember(
+        streams,
+        recentStreams,
+        m3uNovelties,
+        novitaStreams,
+        m3uDates,
+        debouncedCategoryId,
+        categorySort,
+        categoryOrder,
+    ) {
+        if (m3uCategory && debouncedCategoryId == NOVITA_CATEGORY_ID) {
+            // NOVITÀ delle liste: l'ordine è il primo inserimento/avvistamento
+            // già applicato a monte. Le date di pubblicazione non c'entrano e
+            // quindi la categoria non si riordina.
+            filmsForCategory(debouncedCategoryId, streams, novitaStreams)
+        } else if (m3uCategory) {
+            sortedM3uFilms(
+                films = filmsForCategory(debouncedCategoryId, streams, novitaStreams),
+                order = categoryOrder,
+                dates = m3uDates,
+                compareTitles = CatalogTitles::compare,
+            )
+        } else {
+            sortedFilmsCategory(debouncedCategoryId, streams, novitaStreams, categorySort)
+        }
     }
     // Il pulsante di ordinamento non c'è in NOVITÀ: quella categoria resta
-    // nell'ordine dei contenuti recenti.
+    // nell'ordine dei contenuti recenti (Xtream) o delle novità delle liste.
     val showSortButton = debouncedCategoryId != NOVITA_CATEGORY_ID
-    // Le categorie della Lista M3U hanno due soli ordini: "Ordine del file"
-    // (predefinito, ed è l'ordine in cui le voci sono nel file) e A-Z. Aggiunti
-    // e Anno non si offrono: le voci M3U non hanno data né anno.
-    val m3uCategory = SourceIds.isScoped(debouncedCategoryId)
-    val sortButtonLabel = if (m3uCategory && categorySort == CatalogSort.ADDED) {
-        M3U_FILE_ORDER_LABEL
-    } else {
-        categorySort.buttonLabel()
-    }
-    val sortButtonNext = when {
-        !m3uCategory -> categorySort.next()
-        categorySort == CatalogSort.AZ -> CatalogSort.ADDED
-        else -> CatalogSort.AZ
-    }
+    val sortButtonLabel = if (m3uCategory) categoryOrder.buttonLabel() else categorySort.buttonLabel()
     val sortButtonFocus = remember { FocusRequester() }
 
     // Riga "Cambia Sorgente": compare solo con due sorgenti con film e apre la
@@ -240,7 +283,7 @@ fun FilmSection(
     val categoryIds = remember(displayCategories) { displayCategories.map { it.categoryId } }
     LaunchedEffect(categoryIds) {
         if (debouncedCategoryId in categoryIds) return@LaunchedEffect
-        val target = if (recentStreams.isEmpty()) {
+        val target = if (novitaStreams.isEmpty()) {
             categoryIds.firstOrNull { it != NOVITA_CATEGORY_ID } ?: NOVITA_CATEGORY_ID
         } else {
             NOVITA_CATEGORY_ID
@@ -280,10 +323,16 @@ fun FilmSection(
     // dall'altezza in cui era rimasta la precedente. Alla prima composizione
     // non si tocca nulla e la posizione della categoria (scheda chiusa o
     // ritorno dal player) resta.
-    LaunchedEffect(debouncedCategoryId, categorySort) {
-        if (debouncedCategoryId == lastGridCategoryId && categorySort == lastGridSort) return@LaunchedEffect
+    LaunchedEffect(debouncedCategoryId, categorySort, categoryOrder) {
+        if (debouncedCategoryId == lastGridCategoryId &&
+            categorySort == lastGridSort &&
+            categoryOrder == lastGridOrder
+        ) {
+            return@LaunchedEffect
+        }
         lastGridCategoryId = debouncedCategoryId
         lastGridSort = categorySort
+        lastGridOrder = categoryOrder
         focusedItemIndex = null
         // Con la categoria vuota la griglia non è composta (al suo posto c'è il
         // messaggio): non c'è niente da riportare in cima.
@@ -297,8 +346,13 @@ fun FilmSection(
     // OK sul pulsante di ordinamento: passa all'ordine successivo e lo salva per
     // questa categoria. Il focus resta sul pulsante (non viene spostato) e la
     // lista torna in cima, così il nuovo ordine si vede dal primo elemento.
-    val changeSort: (CatalogSort) -> Unit = { next ->
-        writeCategorySort(debouncedCategoryId, CategorySortStore.SECTION_VOD, next, sortStorage)
+    // Per le categorie delle liste M3U il ciclo è a due valori: date ↔ file.
+    val changeSort: () -> Unit = {
+        if (m3uCategory) {
+            writeM3uOrder(debouncedCategoryId, CategorySortStore.SECTION_VOD, categoryOrder.next(), sortStorage)
+        } else {
+            writeCategorySort(debouncedCategoryId, CategorySortStore.SECTION_VOD, categorySort.next(), sortStorage)
+        }
         sortVersion++
     }
     // Freccia giù dal pulsante: il focus torna alla prima copertina, che
@@ -332,10 +386,23 @@ fun FilmSection(
     val latestFilteredFilms by rememberUpdatedState(filtered)
     val latestCategoryId by rememberUpdatedState(debouncedCategoryId)
     val latestItemFocusRequesters by rememberUpdatedState(itemFocusRequesters)
-    LaunchedEffect(pendingFirstItemFocus, streams, recentStreams, itemFocusRequesters) {
+    LaunchedEffect(pendingFirstItemFocus, streams, recentStreams, m3uNovelties, novitaStreams, itemFocusRequesters) {
         val categoryId = pendingFirstItemFocus ?: return@LaunchedEffect
-        val sort = readCategorySort(categoryId, CategorySortStore.SECTION_VOD, sortStorage)
-        val first = sortedFilmsCategory(categoryId, streams, recentStreams, sort).firstOrNull()
+        val first = if (categoryId == NOVITA_CATEGORY_ID &&
+            selectedFilmSource == SectionSourceKeys.M3U_LISTS
+        ) {
+            filmsForCategory(categoryId, streams, novitaStreams).firstOrNull()
+        } else if (SourceIds.isScoped(categoryId)) {
+            sortedM3uFilms(
+                films = filmsForCategory(categoryId, streams, novitaStreams),
+                order = readM3uOrder(categoryId, CategorySortStore.SECTION_VOD, sortStorage),
+                dates = m3uDates,
+                compareTitles = CatalogTitles::compare,
+            ).firstOrNull()
+        } else {
+            val sort = readCategorySort(categoryId, CategorySortStore.SECTION_VOD, sortStorage)
+            sortedFilmsCategory(categoryId, streams, novitaStreams, sort).firstOrNull()
+        }
         if (first == null) {
             pendingFirstItemFocus = null
             return@LaunchedEffect
@@ -570,7 +637,7 @@ fun FilmSection(
                                 sort = categorySort,
                                 scale = scale,
                                 label = sortButtonLabel,
-                                onClick = { changeSort(sortButtonNext) },
+                                onClick = changeSort,
                                 modifier = Modifier
                                     .testTag(FILM_SORT_BUTTON_TAG)
                                     .focusRequester(sortButtonFocus)

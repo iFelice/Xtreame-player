@@ -14,6 +14,9 @@ import it.felixvision.tv.data.catalog.SeriesInfoResponse
 import it.felixvision.tv.data.catalog.SeriesItem
 import it.felixvision.tv.data.catalog.VodInfoResponse
 import it.felixvision.tv.data.catalog.VodStream
+import it.felixvision.tv.data.m3u.M3uDateIndexSet
+import it.felixvision.tv.data.m3u.M3uDateNovelty
+import it.felixvision.tv.data.m3u.M3uFilmNovelties
 import it.felixvision.tv.data.sources.AggregatedCatalog
 import it.felixvision.tv.data.sources.CatalogPart
 import it.felixvision.tv.data.sources.M3uErrorRow
@@ -56,6 +59,26 @@ data class CatalogUiState(
     val m3uCatalog: Catalog? = null,
     /** Falso quando nessuna sorgente è attiva: stato vuoto con rimando alle Impostazioni. */
     val hasAnySource: Boolean = true,
+    /**
+     * Date delle liste M3U, una per lista: servono all'ordinamento delle
+     * categorie M3U (pubblicazione → inserimento dichiarato → primo
+     * avvistamento dopo la baseline). Vuoto per una lista mai letta: le sue voci
+     * restano senza data e l'ordine è quello del file.
+     */
+    val m3uDates: M3uDateIndexSet = M3uDateIndexSet.EMPTY,
+    /**
+     * Novità delle liste M3U: i film comparsi dopo la baseline, con la lista di
+     * provenienza e il primo inserimento. Sono quelle che la Home mostra nella
+     * riga NOVITÀ M3U e che la categoria NOVITÀ di Film usa quando la sorgente è
+     * "Liste M3U". Non ancora filtrate né tagliate.
+     */
+    val m3uNovelties: List<M3uDateNovelty> = emptyList(),
+    /**
+     * Etichetta di ogni lista (`m3u_…` → nome): dà un nome alla lista di
+     * provenienza di una novità quando sono più di una. Non entra nel percorso
+     * del telecomando: è solo testo.
+     */
+    val m3uSourceLabels: Map<String, String> = emptyMap(),
 )
 
 internal data class CatalogRecentItems(
@@ -82,11 +105,28 @@ internal fun sourceReload(xtreamSourceId: String?, loadedXtreamSourceId: String?
     }
 
 /**
- * Contenuti della categoria NOVITÀ: solo l'account Xtream.
+ * Novità M3U della vista unita: solo i film di voci comparse **dopo** la
+ * baseline, con il primo inserimento che le ordina.
  *
- * Le voci della Lista M3U non hanno una data di aggiunta (e quindi nessun
- * ordinamento "dal più recente"): restano nelle loro categorie e non entrano in
- * Novità.
+ * Qui **non** si applica né il filtro dei contenuti protetti né il tetto: li
+ * applica la schermata ([it.felixvision.tv.ui.main.VisibleContent]), che
+ * conosce l'archivio e la sessione, sempre **nella stessa sequenza** — filtro
+ * prima, taglio dopo — perché una voce nascosta non deve occupare un posto
+ * visibile.
+ */
+internal fun catalogNovelties(
+    catalog: Catalog,
+    dates: M3uDateIndexSet,
+): List<M3uDateNovelty> =
+    M3uFilmNovelties.candidates(catalog.vodStreams, dates)
+
+/**
+ * Contenuti recenti della categoria NOVITÀ dell'account Xtream.
+ *
+ * Le voci delle Liste M3U non entrano qui: hanno la loro vista
+ * ([CatalogUiState.m3uNovelties]), perché l'idoneità è diversa — per Xtream è la
+ * data di aggiunta del provider, per le liste la comparsa dopo la baseline, che
+ * una data non la racconta.
  */
 internal fun catalogRecentItems(catalog: Catalog): CatalogRecentItems = CatalogRecentItems(
     films = CatalogOrdering.recentVodStreams(
@@ -137,6 +177,23 @@ class CatalogViewModel(
         }
         viewModelScope.launch {
             container.m3uSourceService.indexError.collect { refreshM3uErrors() }
+        }
+        viewModelScope.launch {
+            // Le date di una lista arrivano dopo una lettura riuscita (anche da
+            // un'altra schermata): quando cambiano, il catalogo M3U si
+            // ricompone in silenzio, senza azzerare niente e senza rete.
+            container.m3uSourceService.dateIndices.collect {
+                if (m3uParts.isEmpty()) return@collect
+                val dates = M3uDateIndexSet.of(container.m3uSourceService.dateIndices.value)
+                if (dates == _ui.value.m3uDates) return@collect
+                // Niente rete e niente lista riletta: cambiano solo le date, e
+                // il catalogo M3U si ricostruisce dai dati già in memoria.
+                m3uParts = m3uParts.map { part ->
+                    val catalog = container.m3uSourceService.catalogFor(part.source)
+                    if (catalog == null) part else CatalogPart(part.source, catalog)
+                }
+                applyCatalog(merged(), _ui.value.lastUpdateMillis ?: System.currentTimeMillis())
+            }
         }
         viewModelScope.launch {
             // Ad app aperta: controllo periodico degli orari di rilettura delle
@@ -384,14 +441,25 @@ class CatalogViewModel(
 
     private fun applyCatalog(catalog: Catalog, updatedAt: Long) {
         val recent = catalogRecentItems(catalog)
+        val m3uCatalog = if (m3uParts.isEmpty()) null else AggregatedCatalog.mergeM3u(m3uParts)
+        val dates = container.m3uSourceService.dateIndices.value
+            .let { M3uDateIndexSet.of(it) }
         _ui.update {
             it.copy(
                 catalog = catalog,
                 xtreamCatalog = xtreamPart?.catalog,
-                m3uCatalog = if (m3uParts.isEmpty()) null else AggregatedCatalog.mergeM3u(m3uParts),
+                m3uCatalog = m3uCatalog,
                 lastUpdateMillis = updatedAt,
                 recentFilms = recent.films,
                 recentSeries = recent.series,
+                m3uDates = dates,
+                // Le voci della vista unita conservano l'identificativo della
+                // loro lista, quindi l'idoneità si legge dallo storico giusto
+                // senza passare dalle singole liste.
+                m3uNovelties = m3uCatalog?.let { catalogNovelties(it, dates) }.orEmpty(),
+                m3uSourceLabels = m3uParts.associate { part ->
+                    part.source.id to (part.source.m3uName?.takeIf { it.isNotBlank() } ?: part.source.label)
+                },
             )
         }
     }

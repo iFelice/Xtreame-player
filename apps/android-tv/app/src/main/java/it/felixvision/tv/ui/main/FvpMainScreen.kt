@@ -476,6 +476,7 @@ fun FvpMainScreen(
             myChannels = myChannels,
             data = protectedData,
             unlocked = unlocked,
+            m3uNovelties = catalogState.m3uNovelties,
         )
     }
     val visibleCatalog = visible.catalog
@@ -1170,6 +1171,8 @@ fun FvpMainScreen(
                                 DrawerSection.Novita -> NovitaSection(
                                     recentFilms = visibleRecentFilms,
                                     recentSeries = visibleRecentSeries,
+                                    m3uNoveltyFilms = m3uHomeNovelties(visible.m3uNovelties),
+                                    m3uSourceLabels = catalogState.m3uSourceLabels,
                                     scale = scale,
                                     onLongPressFilm = { vod ->
                                         val fav = FavoriteItem(id = "vod_${vod.streamId}", type = "vod", title = vod.name, poster = vod.streamIcon, categoryId = vod.categoryId)
@@ -1232,13 +1235,22 @@ fun FvpMainScreen(
                                 DrawerSection.Film -> FilmSection(
                                     categories = visibleFilmCatalog?.vodCategories.orEmpty(),
                                     streams = visibleFilmCatalog?.vodStreams.orEmpty(),
-                                    // Novità resta dell'account Xtream: con le liste
-                                    // scelte la categoria c'è ma non ha voci.
+                                    // Le due Novità restano separate: con le liste
+                                    // scelte la categoria NOVITÀ mostra le voci
+                                    // comparse dopo la baseline, non i recenti Xtream.
                                     recentStreams = if (filmSource?.key == SectionSourceKeys.M3U_LISTS) {
                                         emptyList()
                                     } else {
                                         visibleRecentFilms
                                     },
+                                    // In Film il tetto è più alto che in Home:
+                                    // filtro dei protetti, poi taglio.
+                                    m3uNovelties = if (filmSource?.key == SectionSourceKeys.M3U_LISTS) {
+                                        m3uFilmNovelties(visible.m3uNovelties)
+                                    } else {
+                                        emptyList()
+                                    },
+                                    m3uDates = catalogState.m3uDates,
                                     scale = scale,
                                     onLongPressFilm = { vod ->
                                         val fav = FavoriteItem(id = "vod_${vod.streamId}", type = "vod", title = vod.name, poster = vod.streamIcon, categoryId = vod.categoryId)

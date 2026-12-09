@@ -120,10 +120,28 @@ difesa è scrivere `tvg-id` distinti.
 
 ### 3.7 UI
 - In **Film**, Novità mostra le novità della sorgente selezionata; con "Liste
-  M3U" aggrega tutte le liste abilitate. La modifica dell'ordinamento resta
-  confinata a `FilmSection`, senza toccare il comportamento di Xtream.
-- In **Home** le novità Xtream e quelle M3U restano **separate**.
-- OK su una voce M3U avvia il player direttamente, come oggi.
+  M3U" aggrega tutte le liste abilitate (`CatalogUiState.m3uNovelties`), con il
+  tetto di 120 voci della categoria. Con "Xtream" la stessa categoria resta
+  quella dell'account, con i suoi recenti: le due viste non si mescolano mai.
+- **Ordinamento delle categorie M3U**: due soli valori, "Data" e "Ordine del
+  file" (`M3uCategoryOrder`, predefinito "Data"). Le date seguono la regola di
+  `M3uDates`: pubblicazione → inserimento dichiarato → primo avvistamento dopo
+  la baseline; le voci senza data vanno in fondo, mai con una data inventata.
+  La scelta è salvata **per categoria** con una chiave `fvp_sort` separata
+  (`vod_m3u_<sourceId>_<categoria>`), quindi non viene mai letta come l'ordine
+  di una categoria Xtream con lo stesso nome. La NOVITÀ non si riordina: resta
+  sul primo inserimento/avvistamento.
+- In **Home** le novità Xtream e quelle M3U restano **separate**: la riga
+  "NOVITÀ LISTE M3U" ha il suo titolo, compare solo quando c'è almeno una
+  novità e mostra 60 voci al massimo.
+- **Filtro dei contenuti protetti prima del taglio**: `visibleContent` toglie le
+  voci nascoste e solo dopo si applica il tetto (60 in Home, 120 in Film), quindi
+  una voce nascosta non consuma un posto visibile.
+- La novità di una voce è spiegata dalla lista della voce stessa
+  (`M3uDateIndexSet`): una lista aggiunta oggi non rende nuova la sua baseline,
+  e la data di una voce non viene presa dallo storico di un'altra lista.
+- OK su una voce M3U avvia il player direttamente, come oggi. Anche la riga
+  NOVITÀ M3U della Home apre subito la riproduzione.
 - Le voci non escono dalle loro categorie: Novità è una vista in più.
 
 ### 3.4.1 Dove si risolvono le conferme
@@ -180,14 +198,15 @@ la riga resta lì, quindi il problema non sparisce da solo.
    M3U (massimo 120 in Film, 60 in Home, ordinati per primo
    inserimento/avvistamento, **senza** quota per singola lista) applicando il
    filtro dei contenuti protetti **prima** del limite: una voce nascosta non
-   occupa un posto visibile. Non è ancora chiamato da nessuna schermata.
+   occupa un posto visibile.
 5. **Fatto**: pannello "Storico delle date" in Impostazioni › Liste M3U per
    prima lettura corta, riduzione sospetta, orologio indietro, storico pieno e
-   file corrotto, con l'effetto scritto prima della conferma. La categoria e la
-   riga Novità restano spente.
-6. UI: categoria Novità in Film per la sorgente scelta (quando sono le liste M3U,
-   tutte le loro categorie e liste), riga separata in Home.
-7. Ordinamento delle categorie M3U con le date, confinato a `FilmSection`.
+   file corrotto, con l'effetto scritto prima della conferma.
+6. **Fatto**: UI. In Film la categoria NOVITÀ mostra le novità delle liste
+   quando la sorgente scelta è "Liste M3U" (`m3uNovelties`), e la pagina Novità
+   della Home ha la riga separata **NOVITÀ LISTE M3U**.
+7. **Fatto**: ordinamento delle categorie M3U con le date, confinato a
+   `FilmSection` e con una chiave di preferenze sua (`M3uCategoryOrder`).
 
 ### 4.1 Come sono collegati i pezzi
 
