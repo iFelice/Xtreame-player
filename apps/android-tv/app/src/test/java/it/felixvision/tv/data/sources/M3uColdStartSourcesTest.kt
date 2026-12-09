@@ -265,23 +265,16 @@ class M3uColdStartSourcesTest {
     }
 
     @Test
-    fun `un indice vuoto non fa riapparire le righe delle liste di prima`() = runBlocking {
+    fun `un indice vuoto per scelta non riappare come sorgente inventata`() = runBlocking {
         val index = indexPath()
         val url = listUrl()
-        seedPreviousSession(url)
-        // La sessione precedente risolveva l'indice su questa lista.
-        M3uIndexCache(cacheDir = directory).save(
-            M3uIndexCache.Snapshot(
-                fetchedAtMillis = System.currentTimeMillis(),
-                entries = mapOf(index to listOf(url)),
-            ),
-        )
+        // Nessuna lista prima: un indice che risponde vuoto non deve creare
+        // righe finte, e la riga M1 di una lista non più nell'indice resta solo
+        // su disco.
         val preferences = InMemoryPreferences()
-        // Le righe salvate dall'app in quella sessione: un account e la lista M1.
         val previousRegistry = M3uUrlRegistry(listOf(url))
         previousRegistry.markDirect(listOf(url))
         repository(previousRegistry, preferences).sources()
-        // Ora l'indice risponde, ma senza liste: solo commenti.
         server.enqueue(MockResponse().setResponseCode(200).setBody("# nessuna lista\n"))
         val registry = M3uUrlRegistry(listOf(index))
 
@@ -292,6 +285,119 @@ class M3uColdStartSourcesTest {
         assertTrue("nessuna riga M3U visibile", after.sources().none { it.type == SourceType.M3U })
         // La riga resta su disco: il Log può dire perché è sparita.
         assertEquals(1, after.storedM3uSources().size)
+    }
+
+    /**
+     * Le risposte che *non* devono svuotare niente: pagina d'errore, file
+     * troncato, indice che rimpicciolisce di colpo. Sono il difetto segnalato in
+     * revisione: con la sola C1 avrebbero fatto sparire le sorgenti.
+     */
+    @Test
+    fun `una pagina di errore servita come indice non svuota le liste di prima`() = runBlocking {
+        val index = indexPath()
+        val url = listUrl()
+        M3uIndexCache(cacheDir = directory).save(
+            M3uIndexCache.Snapshot(
+                fetchedAtMillis = 0L,
+                entries = mapOf(index to listOf(url)),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("<!DOCTYPE html><html><body>Accesso negato</body></html>"),
+        )
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+
+        service.prepare(forceRefresh = true)
+
+        assertEquals("la lista di ieri resta", listOf(url), registry.playlists())
+        assertNotNull("e l'errore lo dice", service.indexError.value)
+    }
+
+    @Test
+    fun `un indice troncato non fa sparire le liste di ieri`() = runBlocking {
+        val index = indexPath()
+        val url = listUrl()
+        val other = "http://server.esempio:8080/altra.m3u8"
+        M3uIndexCache(cacheDir = directory).save(
+            M3uIndexCache.Snapshot(
+                fetchedAtMillis = 0L,
+                entries = mapOf(index to listOf(url, other)),
+            ),
+        )
+        // Arriva la prima riga, poi il file si interrompe a metà di un URL.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("# elenco\nhttp://server.esempio:8080/nuova.m3u8\nhttp://server.ese"),
+        )
+        val registry = M3uUrlRegistry(listOf(index))
+
+        service(registry).prepare(forceRefresh = true)
+
+        // La lista nuova entra, quelle di ieri restano: nessuna sorgente
+        // sparisce per un file arrivato a metà.
+        assertEquals(
+            listOf(url, other, "http://server.esempio:8080/nuova.m3u8").sorted(),
+            registry.playlists().sorted(),
+        )
+    }
+
+    @Test
+    fun `un indice che rimpicciolisce di colpo non elimina le liste`() = runBlocking {
+        val index = indexPath()
+        val liste = (1..6).map { "http://server.esempio:8080/lista$it.m3u8" }
+        M3uIndexCache(cacheDir = directory).save(
+            M3uIndexCache.Snapshot(
+                fetchedAtMillis = 0L,
+                entries = mapOf(index to liste),
+            ),
+        )
+        // Un solo indirizzo al posto di sei: più probabile un troncamento o un
+        // proxy che una scelta.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("http://server.esempio:8080/lista1.m3u8\n"),
+        )
+        val registry = M3uUrlRegistry(listOf(index))
+
+        service(registry).prepare(forceRefresh = true)
+
+        assertEquals(liste, registry.playlists())
+    }
+
+    @Test
+    fun `un indice svuotato per scelta viene accettato alla seconda lettura`() = runBlocking {
+        val index = indexPath()
+        val url = listUrl()
+        val other = "http://server.esempio:8080/altra.m3u8"
+        M3uIndexCache(cacheDir = directory).save(
+            M3uIndexCache.Snapshot(
+                fetchedAtMillis = 0L,
+                entries = mapOf(index to listOf(url, other)),
+            ),
+        )
+        // Prima un elenco corto ma plausibile (2 → 1: sotto le tre liste il
+        // rapporto non è significativo). Poi l'indice viene svuotato: quello è
+        // sospetto e serve una seconda lettura concorde per crederci.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("http://server.esempio:8080/lista1.m3u8\n"),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("# svuotato\n"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("# svuotato\n"))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+
+        service.prepare(forceRefresh = true)
+        assertTrue(registry.playlists().contains("http://server.esempio:8080/lista1.m3u8"))
+        assertTrue("le liste di prima restano", registry.playlists().contains(url))
+
+        service.prepare(forceRefresh = true)
+        assertEquals("prima lettura vuota: si tiene la copia", 3, registry.playlists().size)
+
+        service.prepare(forceRefresh = true)
+        assertTrue(registry.playlists().isEmpty())
     }
 
     @Test

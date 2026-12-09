@@ -5,12 +5,46 @@ enum class M3uIndexFailure(val message: String) {
     TOO_LARGE("L'indice delle liste supera i 64 KB"),
     EMPTY("L'indice delle liste non contiene indirizzi"),
     INVALID_TEXT("L'indice delle liste non è un testo valido"),
+
+    /**
+     * Righe che non sono né commenti né indirizzi (una pagina d'errore HTML, il
+     * corpo di un proxy, un file scaricato a metà). Non è "indice vuoto per
+     * scelta": il contenuto è sbagliato, quindi si tiene l'ultima copia buona.
+     */
+    INVALID_CONTENT("L'indice delle liste contiene righe non valide"),
+
+    /**
+     * Alcuni indirizzi validi seguiti da una riga rotta: l'indice è arrivato
+     * **troncato** e l'elenco che contiene è incompleto. Si usa comunque (le
+     * liste che si vedono sono vere) ma l'errore resta, e non si svuota niente.
+     */
+    TRUNCATED("L'indice delle liste sembra incompleto");
+
+    /**
+     * Vero solo per [EMPTY]: l'indice è leggibile e senza indirizzi perché chi
+     * lo pubblica lo ha scritto così. Guasti come [TRUNCATED] e
+     * [INVALID_CONTENT] non svuotano niente.
+     */
+    val isDeliberatelyEmpty: Boolean get() = this == EMPTY
+
+    /** Liste da tenere: nessuna per un indice vuoto per scelta, la copia per il resto. */
+    fun replacement(previous: List<String>?): List<String> =
+        if (isDeliberatelyEmpty) emptyList() else previous.orEmpty()
 }
 
 /** Esito dell'analisi di un indice di liste. */
 sealed interface M3uIndexResult {
 
-    data class Success(val urls: List<String>) : M3uIndexResult
+    /**
+     * Indice leggibile. [complete] è falso quando una riga rotta fa pensare a un
+     * file troncato: gli indirizzi letti valgono, ma l'elenco può essere
+     * incompleto e non va trattato come "l'indice non ha liste".
+     */
+    data class Success(
+        val urls: List<String>,
+        val complete: Boolean = true,
+        val warning: M3uIndexFailure? = null,
+    ) : M3uIndexResult
 
     data class Failure(val reason: M3uIndexFailure) : M3uIndexResult
 }
@@ -58,16 +92,35 @@ object M3uIndex {
             return M3uIndexResult.Failure(M3uIndexFailure.TOO_LARGE)
         }
         val urls = LinkedHashSet<String>()
+        var invalidLines = 0
         for (rawLine in normalized.lineSequence()) {
             val line = rawLine.trim()
             if (line.isEmpty() || line.startsWith("#")) continue
-            if (!isAbsoluteHttpUrl(line)) continue
+            if (!isAbsoluteHttpUrl(line)) {
+                invalidLines += 1
+                continue
+            }
             urls += line
         }
         if (urls.isEmpty()) {
-            return M3uIndexResult.Failure(M3uIndexFailure.EMPTY)
+            // Un file di soli commenti e righe vuote è un indice vuoto per
+            // scelta; uno con righe che non sono indirizzi (HTML, testo di un
+            // proxy, file scaricato a metà) è un contenuto sbagliato.
+            return if (invalidLines == 0) {
+                M3uIndexResult.Failure(M3uIndexFailure.EMPTY)
+            } else {
+                M3uIndexResult.Failure(M3uIndexFailure.INVALID_CONTENT)
+            }
         }
-        return M3uIndexResult.Success(urls.toList())
+        return if (invalidLines == 0) {
+            M3uIndexResult.Success(urls.toList())
+        } else {
+            M3uIndexResult.Success(
+                urls = urls.toList(),
+                complete = false,
+                warning = M3uIndexFailure.TRUNCATED,
+            )
+        }
     }
 
     private fun isAbsoluteHttpUrl(value: String): Boolean {

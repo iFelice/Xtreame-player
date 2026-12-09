@@ -223,15 +223,46 @@ Le altre garanzie chieste restano, e sono nei test:
 |---|---|
 | indice interpretato come playlist | il ripiego contiene solo voci riconosciute dal contenuto; un indice non risolto non compare (§7 test 2, 4) |
 | sorgenti fittizie per un indice | l'indirizzo dell'indice non diventa mai `M<n>`: senza risposta e senza copia `playlists` resta vuoto |
-| indice intenzionalmente vuoto | `M3uIndexFailure.EMPTY` è una **risposta**: `replaceResolved(emptyList())` svuota, le liste di prima non tornano (righe su disco, Log che parla) |
+| indice intenzionalmente vuoto | `EMPTY` è una risposta solo se il file è **solo commenti**: svuota alla seconda lettura concorde; `INVALID_CONTENT`, `TRUNCATED` ed elenco rimpicciolito **non** svuotano (§6.1.1) |
 | lista rimossa dalla configurazione | `directLists()` è filtrato su `entries()`: non riappare |
 | lista disabilitata | l'interruttore vive nella riga salvata, non nel registro: resta spenta e fuori da `enabledSources()` |
 
 **Cambio di semantica, limitato e da dire**: prima, un indice che rispondeva
 senza liste faceva tornare le liste dello snapshot (`snapshot?.entries`). Ora
-`EMPTY` non ripiega più, perché "l'indice è vuoto" è una scelta di chi lo
-pubblica e non un errore passeggero. Restano invariate le altre due: copia della
-lista scaduta → rilettura; errore di rete → copia + riga d'errore.
+`EMPTY` non ripiega più. Restano invariate le altre due: copia della lista
+scaduta → rilettura; errore di rete → copia + riga d'errore.
+
+### 6.1.1 Quando "vuoto" è davvero una risposta `[applicato dopo la revisione]`
+
+La prima versione di C1 trattava `EMPTY` come risposta certa e svuotava il
+registro. **Era un difetto**: `M3uIndex.parse` salta in silenzio ogni riga che
+non sia un URL assoluto, quindi una pagina d'errore HTML, il corpo di un proxy o
+un file scaricato a metà producevano `EMPTY` — indistinguibile da un indice
+scritto senza liste. Con C1 quella risposta avrebbe fatto **sparire le
+sorgenti**, cioè proprio il difetto in riparazione.
+
+Ora la regola è a più livelli:
+
+| Contenuto | Esito | Liste di prima |
+|---|---|---|
+| solo commenti e righe vuote | `EMPTY`, `isDeliberatelyEmpty` | **sostituite** (svuotate), ma serve la conferma qui sotto |
+| righe che non sono indirizzi (HTML, proxy, file rotto) | `INVALID_CONTENT` | restano, riga d'errore |
+| indirizzi validi + una riga rotta | `Success(complete = false)`, `TRUNCATED` | gli indirizzi valgono, la risposta **non** conta come intera |
+| elenco raggiungibile che rimpicciolisce | riga d'errore "sembra incompleto" | restano tutte |
+
+L'ultimo caso è `M3uIndexIntegrity`: `0` liste al posto di alcune, oppure meno di
+un terzo con almeno tre liste prima. Una pagina d'errore con `200` può anche
+essere un indice di una riga sola: il confronto con l'elenco di ieri è l'unico
+modo di accorgersene. Lo stato è **esplicito** (`snapshot.suspicious`), non
+dedotto dal contenuto, così non si aggira con un file costruito ad arte.
+
+E per non bloccare per sempre un indice svuotato davvero: la prima lettura corta
+non tocca niente, la **seconda concorde** viene accettata. Una rimozione reale si
+vede un giro dopo; un file arrivato male non fa sparire niente, e un errore di
+rete in mezzo **non** azzera il dubbio (si confronta ancora con le liste di
+ieri). Test: `M3uIndexIntegrityTest`, i casi "non svuota" e
+`un indice svuotato per scelta viene accettato alla seconda lettura` in
+`M3uColdStartSourcesTest`, più `M3uIndexTest` sui nuovi esiti dell'analisi.
 
 ### 6.2 C2 — se non c'è nessuna lista, risolvere subito `[applicato]`
 
@@ -294,8 +325,8 @@ nuovi test passano dal percorso vero.
 2. `M3uIndexResolutionTest` (JVM, 3 casi): forzare solo senza liste e senza
    tentativi; con una lista disponibile valgono gli orari; dopo un tentativo non
    si insiste; niente voci, niente forzatura.
-3. `M3uColdStartSourcesTest` (Robolectric, 7 casi, catena vera registro → copia
-   dell'indice → store → repository, `MockWebServer` spento):
+3. `M3uColdStartSourcesTest` (Robolectric, 11 casi, catena vera registro → copia
+   dell'indice → store → repository):
    - **caso B**: server spento, copia valida → `prepare()` non fa richieste, la
      sorgente `M1` esiste, la copia della lista c'è, catalogo con 4 voci;
    - **NOVITÀ e ordinamento**: si ricostruiscono dallo storico, `isNovelty`
@@ -309,7 +340,14 @@ nuovi test passano dal percorso vero.
      `storedM3uSources()`;
    - **lista spenta**: resta spenta dopo il riavvio e fuori da
      `enabledSources()`;
-   - **lista diretta + indice irraggiungibile**: compare solo la lista.
+   - **lista diretta + indice irraggiungibile**: compare solo la lista;
+   - **pagina d'errore al posto dell'indice**: la lista di ieri resta e la riga
+     d'errore lo dice;
+   - **indice troncato** (indirizzi validi + riga rotta): la lista nuova entra,
+     nessuna di ieri sparisce;
+   - **indice che rimpicciolisce** (6 → 1): nessuna lista eliminata;
+   - **indice svuotato per scelta**: accettato alla seconda lettura, non alla
+     prima.
 4. Un test che conferma il **non-effetto su Xtream**: con registro vuoto o
    pieno la riga `S1`/`src1` è identica, e `m3uUrl` resta `null`.
 
@@ -361,6 +399,21 @@ la stessa data di prima, e in Film "Liste M3U" è presente con la copia.
 Se il file di riconoscimento contiene l'indirizzo di un **indice**, è un difetto:
 va segnalato, non aggirato.
 
+## 8.1 Esito della prova sull'emulatore (build `b9312916`)
+
+Riportata dall'utente, **sull'emulatore Android TV e non sulla TV fisica**:
+
+- baseline iniziale: le 8 voci non comparivano in NOVITÀ;
+- aggiunte due voci: entrambe in NOVITÀ nell'ordine atteso, e restano nelle
+  rispettive categorie ordinate per data;
+- aggiornamento dell'app e riavvio, server della lista **spento**, senza
+  "Aggiorna catalogo": **Liste M3U disponibile**, NOVITÀ con le due voci,
+  ordinamento di Azione corretto.
+
+Quindi il caso B è **confermato sul dispositivo virtuale** e la correzione
+funziona lì. Resta aperto, perché non provato: la TV fisica e i casi di indice
+incompleto/malformato di §6.1.1 (coperti da test, non da una prova manuale).
+
 ## 9. Cosa non è stato fatto
 
 - **C3 non è applicata**: resta la proposta di §6.3 (Log e pagina Liste M3U).
@@ -377,6 +430,9 @@ va segnalato, non aggirato.
 | `data/sources/M3uUrlRegistry.kt` | `directLists()`, `resolved()`, `replaceResolved()`; `playlists()` ripiega sulle liste dirette |
 | `data/m3u/M3uDirectListStore.kt` (nuovo) | `files/m3u_direct_lists.txt`: solo voci riconosciute dal contenuto |
 | `data/m3u/M3uIndexResolution.kt` (nuovo) | predicato puro: quando risolvere senza aspettare l'orario |
+| `data/m3u/M3uIndex.kt` | `INVALID_CONTENT` e `TRUNCATED`; `EMPTY` è l'unico "vuoto per scelta" |
+| `data/m3u/M3uIndexIntegrity.kt` (nuovo) | soglia dell'elenco sospetto e conferma alla seconda lettura |
+| `data/m3u/M3uIndexCache.kt` | `suspicious: Map<String, Int>` nella copia dell'indice |
 | `data/sources/M3uSourceService.kt` | ripresa delle liste dirette, forzatura una volta per sessione, `EMPTY` come risposta, niente righe finte per un indice mai risolto |
 | `ui/catalog/CatalogViewModel.kt` | `refreshM3uIfDue` ricompone se l'elenco delle liste è cambiato |
 | `AppContainer.kt` | il nuovo store sulle copie locali |

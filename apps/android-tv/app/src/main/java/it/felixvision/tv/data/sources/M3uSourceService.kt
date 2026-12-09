@@ -13,7 +13,7 @@ import it.felixvision.tv.data.m3u.M3uFetchResult
 import it.felixvision.tv.data.m3u.M3uDirectListStore
 import it.felixvision.tv.data.m3u.M3uIndex
 import it.felixvision.tv.data.m3u.M3uIndexCache
-import it.felixvision.tv.data.m3u.M3uIndexFailure
+import it.felixvision.tv.data.m3u.M3uIndexIntegrity
 import it.felixvision.tv.data.m3u.M3uIndexResolution
 import it.felixvision.tv.data.m3u.M3uIndexResult
 import it.felixvision.tv.data.m3u.M3uLibrary
@@ -229,7 +229,7 @@ class M3uSourceService(
         indexAttempted = true
         val knownDirect = registry.directLists().toSet()
         val gate = Semaphore(maxConcurrentDownloads.coerceAtLeast(1))
-        val resolutions = coroutineScope {
+        val raw = coroutineScope {
             entries
                 .map { entry ->
                     async(io) {
@@ -238,36 +238,101 @@ class M3uSourceService(
                 }
                 .awaitAll()
         }
-        val lists = LinkedHashSet<String>()
-        var failure: String? = null
-        for (resolution in resolutions) {
-            lists += resolution.playlists
-            resolution.error?.let { failure = it }
+        // Controllo sull'integrità dell'elenco: un indice raggiungibile che
+        // rimpicciolisce di colpo (o che resta senza liste dopo averne avute) è
+        // più probabilmente troncato, o una pagina d'errore servita con 200, che
+        // una scelta. Lo stato è esplicito, non dedotto dal contenuto: la regola
+        // non si aggira con un file costruito ad arte.
+        //
+        // La prima lettura corta non tocca niente; la seconda, indipendente, la
+        // conferma e viene accettata ([M3uIndexIntegrity.confirmed]). Così una
+        // lista tolta davvero sparisce un giro dopo, un file arrivato male no.
+        val previousSuspicious = snapshot?.suspicious.orEmpty()
+        val shrinkCandidates = raw.mapNotNull { resolution ->
+            resolution.entry.takeIf {
+                M3uIndexIntegrity.shrunk(
+                    previous = snapshot?.entries?.get(resolution.entry).orEmpty(),
+                    current = resolution.playlists,
+                    answered = resolution.answered,
+                )
+            }
+        }.toSet()
+        val suspicious = shrinkCandidates.filterTo(HashSet()) { entry ->
+            !M3uIndexIntegrity.confirmed(previousSuspicious[entry] ?: 0)
         }
-        _indexError.value = failure
+        val resolutions = raw.map { resolution ->
+            if (resolution.entry in suspicious) {
+                resolution.copy(
+                    error = resolution.error ?: M3uIndexIntegrity.SHRUNK_MESSAGE,
+                    answered = false,
+                    warning = resolution.warning ?: M3uIndexIntegrity.SHRUNK_MESSAGE,
+                )
+            } else {
+                resolution
+            }
+        }
+        _indexError.value = resolutions.mapNotNull { it.error }.firstOrNull()
         rememberDirectLists(resolutions)
-        val mapping = resolutions
-            .filter { it.playlists.isNotEmpty() }
-            .associate { it.entry to it.playlists }
-        if (mapping.isNotEmpty()) {
+        // Elenco effettivo: per le voci sospette restano le liste di ieri, con in
+        // più quelle nuove. È un sottoinsieme sicuro in entrambi i casi — se una
+        // lista è stata davvero eliminata resta solo fino al prossimo controllo,
+        // se il file era troncato nessuna sorgente sparisce.
+        val effective = LinkedHashSet<String>()
+        for (resolution in resolutions) {
+            if (resolution.entry in suspicious) {
+                effective += snapshot?.entries?.get(resolution.entry).orEmpty()
+            }
+            effective += resolution.playlists
+        }
+        // Si salva solo un elenco non ambiguo: uno sospetto o incompleto non
+        // diventa la copia di domani, e la voce in dubbio conserva le liste di
+        // ieri (così la lettura successiva confronta ancora con quelle).
+        val mapping = resolutions.associate { resolution ->
+            val previous = snapshot?.entries?.get(resolution.entry).orEmpty()
+            val value = if (resolution.entry in suspicious) {
+                (previous + resolution.playlists).distinct()
+            } else {
+                resolution.playlists
+            }
+            resolution.entry to value
+        }.filterValues { it.isNotEmpty() }
+        val suspiciousCounts = resolutions.mapNotNull { resolution ->
+            val previousCount = previousSuspicious[resolution.entry] ?: 0
+            val suspiciousNow = raw.first { it.entry == resolution.entry }.let { it.entry in suspicious }
+            when {
+                // Ancora in dubbio: si conta la lettura.
+                suspiciousNow -> resolution.entry to (previousCount + 1)
+                // Il dubbio decade quando la voce risponde e l'elenco non è più
+                // sospetto (confermato o tornato coerente). Un errore di rete,
+                // invece, non lo cancella: la prossima lettura confronterà
+                // ancora con le liste di ieri.
+                resolution.answered -> null
+                else -> previousCount.takeIf { it > 0 }?.let { resolution.entry to it }
+            }
+        }.toMap()
+        if (mapping.isNotEmpty() || suspiciousCounts.isNotEmpty()) {
             withContext(io) {
                 indexCache.save(
                     M3uIndexCache.Snapshot(
                         fetchedAtMillis = clock.nowMillis(),
                         entries = mapping,
+                        suspicious = suspiciousCounts,
                     ),
                 )
             }
         }
         val previous = registry.playlists()
-        // Tutte le voci hanno risposto: anche un elenco vuoto è una risposta
-        // vera (indice intenzionalmente vuoto) e non va coperto con le liste di
-        // prima. Se invece qualcuna non ha risposto si tiene l'ultima copia
-        // buona, come sempre.
-        if (resolutions.isNotEmpty() && resolutions.all { it.answered }) {
-            registry.replaceResolved(lists.toList())
+        // Tutte le voci hanno risposto **e** nessuna è sospetta: anche un elenco
+        // vuoto è una risposta vera (indice intenzionalmente vuoto) e non va
+        // coperto con le liste di prima. In ogni altro caso si tiene l'ultima
+        // copia buona, come sempre.
+        val canReplace = resolutions.isNotEmpty() &&
+            suspicious.isEmpty() &&
+            resolutions.all { it.answered }
+        if (canReplace) {
+            registry.replaceResolved(effective.toList())
         } else {
-            registry.update(lists.toList())
+            registry.update(effective.toList())
         }
         return registry.playlists() != previous
     }
@@ -629,23 +694,23 @@ class M3uSourceService(
                     )
                 } else {
                     when (val index = M3uIndex.parse(fetched.text)) {
-                        is M3uIndexResult.Success ->
-                            EntryResolution(entry = entry, playlists = index.urls, answered = true)
+                        is M3uIndexResult.Success -> EntryResolution(
+                            entry = entry,
+                            playlists = index.urls,
+                            // Un indice troncato ha risposto, ma la risposta è
+                            // incompleta: non vale come "qui non ci sono liste".
+                            answered = index.complete,
+                            warning = index.warning?.message,
+                        )
                         is M3uIndexResult.Failure -> EntryResolution(
                             entry = entry,
-                            // Un indice **vuoto** ha risposto: è una scelta di chi
-                            // lo pubblica, quindi le liste di prima non tornano
-                            // (le righe restano su disco e il Log lo dice). Gli
-                            // altri casi — testo non valido, indice troppo grande
-                            // — possono essere passeggeri: si tiene l'ultima
-                            // copia buona, come per la rete giù.
-                            playlists = if (index.reason == M3uIndexFailure.EMPTY) {
-                                emptyList()
-                            } else {
-                                snapshot?.entries?.get(entry).orEmpty()
-                            },
+                            playlists = index.reason.replacement(snapshot?.entries?.get(entry)),
                             error = index.reason.message,
-                            answered = index.reason == M3uIndexFailure.EMPTY,
+                            // Solo un indice leggibile e **certamente** vuoto
+                            // conta come risposta vera. Una pagina d'errore,
+                            // un file troncato o un indice troppo grande non
+                            // sono "vuoto per scelta": resta l'ultima copia.
+                            answered = index.reason.isDeliberatelyEmpty,
                         )
                     }
                 }
@@ -694,6 +759,8 @@ class M3uSourceService(
         val answered: Boolean = false,
         /** La voce ha risposto e il contenuto era una lista (`#EXTM3U`). */
         val directList: Boolean = false,
+        /** Avviso non bloccante (per esempio un indice troncato). */
+        val warning: String? = null,
     )
 
     /**

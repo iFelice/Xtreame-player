@@ -38,6 +38,13 @@ class M3uIndexCache(
         val fetchedAtMillis: Long = 0L,
         /** Voce configurata → liste che conteneva (per una lista diretta: sé stessa). */
         val entries: Map<String, List<String>> = emptyMap(),
+        /**
+         * Voci la cui ultima risposta era **sospetta** (elenco rimpicciolito di
+         * colpo) e quante letture di fila lo sono state. La prima resta in
+         * dubbio — le liste di ieri non si toccano — la seconda conferma: due
+         * letture indipendenti che dicono lo stesso non sono un troncamento.
+         */
+        val suspicious: Map<String, Int> = emptyMap(),
     )
 
     fun file(): File = File(cacheDir, "m3u_index.json")

@@ -68,6 +68,40 @@ class M3uIndexTest {
     }
 
     @Test
+    fun `una pagina di errore non e un indice vuoto per scelta`() {
+        // Rilievo di revisione: prima questo caso produceva EMPTY, la stessa
+        // risposta di un indice scritto senza liste.
+        val result = M3uIndex.parse("<!DOCTYPE html><html><body>Accesso negato</body></html>")
+
+        assertEquals(M3uIndexResult.Failure(M3uIndexFailure.INVALID_CONTENT), result)
+        assertFalse(M3uIndexFailure.INVALID_CONTENT.isDeliberatelyEmpty)
+    }
+
+    @Test
+    fun `solo un indice di soli commenti e vuoto per scelta`() {
+        assertTrue(M3uIndexFailure.EMPTY.isDeliberatelyEmpty)
+        assertEquals(
+            emptyList<String>(),
+            M3uIndexFailure.EMPTY.replacement(listOf("http://server.esempio/lista.m3u8")),
+        )
+        assertEquals(
+            listOf("http://server.esempio/lista.m3u8"),
+            M3uIndexFailure.INVALID_CONTENT.replacement(listOf("http://server.esempio/lista.m3u8")),
+        )
+    }
+
+    @Test
+    fun `un indice con una riga rotta e troncato ma gli indirizzi valgono`() {
+        val result = M3uIndex.parse(
+            "http://server.esempio/lista1.m3u8\nhttp://server.ese",
+        ) as M3uIndexResult.Success
+
+        assertEquals(listOf("http://server.esempio/lista1.m3u8"), result.urls)
+        assertFalse("incompleto: non vale come risposta intera", result.complete)
+        assertEquals(M3uIndexFailure.TRUNCATED, result.warning)
+    }
+
+    @Test
     fun `un indice con byte non testuali viene scartato`() {
         val result = M3uIndex.parse("http://server.esempio/lista.m3u8\u0000\n")
 
