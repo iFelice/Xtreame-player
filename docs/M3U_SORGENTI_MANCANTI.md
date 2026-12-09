@@ -1,0 +1,383 @@
+# Liste M3U che spariscono dopo un riavvio senza rete (diagnosi e correzione C1/C2)
+
+Rilievo dalla prova su emulatore della PR #116: lista di test caricata, baseline
+corretta, novità e ordine giusti; poi **server della lista fermato** e app
+chiusa/riaperta; senza "Aggiorna catalogo" **in Film → Cambia sorgente manca del
+tutto "Liste M3U"**, non solo la categoria NOVITÀ. Lo stesso è riferito
+nell'app attuale (release).
+
+Stato: **diagnosi + C1/C2 applicate** (§6). Nessun dato cancellato, nessuna
+modifica al comportamento Xtream, nessun merge. C3 è ancora una proposta.
+
+Legenda delle affermazioni:
+
+- **[riprodotto]** letto nel codice di questo ramo, con riferimenti di file e
+  riga;
+- **[test]** coperto da un test automatico esistente o da scrivere;
+- **[ipotizzato]** conseguenza verosimile ma da confermare in prova;
+- **[da decidere]** scelta di prodotto da prendere prima di correggere;
+- **[applicato]** codice di questo ramo, con i test di §7.
+
+---
+
+## 1. La catena che porta "Liste M3U" nell'elenco delle sorgenti
+
+Chi decide se una lista esiste nel catalogo è **`EncryptedSourceStore.load()`**,
+non `M3uSourceService` e non la cache della lista:
+
+1. `EncryptedSourceStore` riceve gli indirizzi da
+   `m3uUrls = { m3uUrlRegistry.playlists() }`
+   (`AppContainer.kt:348`) **[riprodotto]**;
+2. `m3uUrlRegistry` nasce da `M3uUrlRegistry(Sources.parseM3uUrls(BuildConfig.FVP_M3U_URL))`
+   (`AppContainer.kt:384-386`): le **voci** configurate restano in
+   `configuredEntries`, ma le **liste effettive** (`playlists`, quelle che
+   diventano sorgenti) sono solo quelle **risolte a runtime** in
+   `M3uUrlRegistry.resolvedLists`, che parte **vuoto**
+   (`M3uUrlRegistry.kt:24-28`) **[riprodotto]**;
+3. `configuredM3uIds()` (`SourceStore.kt:81-82`) costruisce la mappa
+   id→indirizzo **da `playlists()`**: con il registro vuoto la mappa è vuota
+   **[riprodotto]**;
+4. `load()` scarta ogni riga M3U senza indirizzo:
+   `SourceType.M3U -> source.m3uUrl != null` (`SourceStore.kt:87-88`)
+   **[riprodotto]**;
+5. senza righe M3U, `SourceRepository.enabledSources()` non restituisce nessuna
+   lista, quindi `CatalogViewModel` non ha parti M3U e `FilmSection` non ha la
+   voce "Liste M3U" in "Cambia sorgente" **[riprodotto]**.
+
+Le righe delle liste **non vengono cancellate**: `loadAll()` continua a
+restituirle (con l'interruttore e l'etichetta `M1`), semplicemente senza
+`m3uUrl` finché il registro è vuoto (`SourceStore.kt:100-130`). Infatti
+`SourceRepository.storedM3uSources()` le legge proprio da `loadAll()` per il Log
+`SourceRepository.kt:39-40` **[riprodotto]**.
+
+**La cache della lista c'entra solo in parte.** `M3uCache` (la copia su disco) e
+lo storico delle date servono a *mostrare* la lista, ma non a *farla esistere*:
+l'esistenza dipende dal registro degli indirizzi.
+
+## 2. Da dove viene il registro, e perché il riavvio lo azzera
+
+`resolvedLists` è **memoria di processo**: non è salvato su disco
+(`M3uUrlRegistry.kt`) **[riprodotto]**. Con C1 accanto c'è `directEntries`, che
+riprende dal disco solo le voci riconosciute come lista diretta (§6.1). Si riempie solo con
+`M3uSourceService.prepare()`, che:
+
+- scarica ogni voce configurata, riconosce lista o indice e ricava le liste
+  effettive; salvando lo snapshot dell'esito in `M3uIndexCache`
+  (`m3u_index.json`, `M3uSourceService.kt:189-226`) **[riprodotto]**;
+- **in caso di errore** usa lo snapshot salvato solo per dire *quali liste*
+  derivano da quella voce:
+  `playlists = snapshot?.entries?.get(entry) ?: listOf(entry)`
+  (`M3uSourceService.kt:537-544`) **[riprodotto]**;
+- chiama `registry.update(...)` **solo se `mapping` non è vuoto**
+  (`M3uSourceService.kt:212-221`): con tutte le voci in errore e senza snapshot,
+  `mapping` è vuoto e il registro resta vuoto **[riprodotto]**;
+- `registry.update()` ignora comunque una lista vuota
+  (`if (clean.isNotEmpty())`, `M3uUrlRegistry.kt:36-38`) **[riprodotto]**.
+
+Quindi: **la copia dell'indice su disco è la sola cosa che può far esistere le
+liste all'avvio senza rete**, e vale finché `M3uRefreshSchedule.shouldRefresh`
+dice di no (`M3uSourceService.kt:192-195`) **[riprodotto]**.
+
+## 3. Il percorso d'avvio, passo per passo
+
+`CatalogViewModel.init` (`CatalogViewModel.kt:207-232`) **[riprodotto]**:
+
+```text
+prepareM3u(false)                    → M3uSourceService.prepare(): risolve indice, riempie il registro
+val sources = enabledSources()        → legge EncryptedSourceStore.load() → righe M3U solo se il registro ha la lista
+m3uParts = loadM3uParts(sources)      → M3uSourceService.playlists(sources): per ogni lista, playlist()
+```
+
+`M3uSourceService.playlist()` (`M3uSourceService.kt:145-185`) **[riprodotto]**:
+
+- trova la copia (memoria, poi disco) e se **non è scaduta** la restituisce e
+  chiama `ensureDates` → **nessuna rete**;
+- se **è scaduta o non c'è copia**, scarica; su **errore** registra l'errore,
+  programma i tentativi (30 s, 120 s, 300 s; `DEFAULT_RETRY_DELAYS`, `M3uSourceService.kt:621`) e restituisce la
+  copia tenuta in mano (`current`), **se c'è** (`M3uSourceService.kt:172-179`)
+  **[riprodotto]**;
+- in entrambi i casi in cui restituisce la copia chiama `ensureDates`, che
+  ricostruisce le date dallo storico in sola lettura (correzione precedente)
+  **[riprodotto]**.
+
+## 4. Cosa succede nei quattro casi
+
+| Caso | Cosa fa il codice | Esito atteso | Nota |
+|---|---|---|---|
+| **A. Riavvio, server acceso, indice ancora valido** | `prepare` esce subito (copia indice non scaduta) ma il registro è vuoto; `sources` è vuoto; **nessuna lista entra nel catalogo**; `refreshM3uIfDue` (ogni 5 min) lo nota solo se `isIndexRefreshDue` o `isRefreshDue` | **niente "Liste M3U" per fino a ~5 minuti**, finché non si preme "Aggiorna catalogo" | [riprodotto] |
+| **B. Riavvio, server spento, indice ancora valido** | come A, ma `isIndexRefreshDue` dice "non scaduto", quindi il check periodico **non rilegge** e il registro **resta vuoto a tempo indeterminato** | **"Liste M3U" non c'è**, NOVITÀ compresa, anche se la copia della lista e lo storico sono su disco | [riprodotto] ← **è il caso osservato** |
+| **C. Riavvio, server spento, indice scaduto** | `prepare` scarica, fallisce, riprende le liste dallo **snapshot** dell'indice: se c'è, la lista esiste e `playlist()` prende la copia scaduta, l'errore è registrato ma la lista si vede | lista visibile con la copia, riga d'errore non bloccante | [riprodotto] — spiega perché a volte "va" |
+| **D. Prima installazione, server spento** | nessuna copia indice, nessuna copia lista | nessuna lista: corretto | [riprodotto] |
+
+Conclusione **del codice prima di C1/C2**: la copia locale viene esposta solo se
+il registro degli indirizzi è già popolato (caso C). Un errore di rete **non**
+nasconde la copia di per sé — `playlist()` la restituisce anche dopo un errore
+**[riprodotto]** — ma **impedisce al registro di esistere** quando l'indice non è
+risolvibile, e in quel caso la lista non arriva nemmeno al punto di usare la
+copia (casi A e B).
+
+Con C1/C2 (§6) A e B cambiano esito: con un indirizzo **diretto** la lista c'è
+subito (registro ripreso dalla copia, nessuna richiesta); con un **indice** il
+primo controllo periodico lo risolve (C2) invece di aspettare il prossimo
+orario, e nel frattempo non nasce nessuna riga finta. C resta uguale; D resta
+corretto.
+
+### 4.1 Il caso A è un difetto anche con la rete
+
+Anche col server acceso, all'avvio nessuno popola il registro: `prepare` si
+fida della copia dell'indice e torna senza risolvere. Le liste compaiono solo
+quando `refreshM3uIfDue` rilegge (`isIndexRefreshDue` o `isRefreshDue` vere),
+cioè entro ~5 minuti, oppure con "Aggiorna catalogo" **[riprodotto]**. È
+coerente con la sensazione "a volte all'avvio non c'è, poi compare".
+
+### 4.2 Perché "sparisce tutto" e non solo NOVITÀ
+
+Perché la riga M3U viene filtrata **prima** di costruire il catalogo
+(`SourceStore.kt:87-88`), non nel calcolo delle date. Lo stesso vale per la
+pagina **Impostazioni › Account › Liste M3U**: legge `state.sources`, cioè
+`sources()` e non `loadAll()`, quindi nell'elenco non c'è nessuna riga da
+riaccendere **[riprodotto]** (`SettingsPages.kt:322-327`, `M3uListsPage.kt:89-90`).
+
+### 4.3 Perché lo stesso comportamento c'è nell'app attuale
+
+`M3uUrlRegistry`, il filtro `m3uUrl != null` e `prepare()` arrivano **da prima
+di questa PR**: sono già su `main` (verificato con `git show origin/main:` sui
+file `M3uUrlRegistry.kt`, `SourceStore.kt`, `AppContainer.kt`; introduzione con
+#115, `53f04786`) **[riprodotto]**. La PR #116 non introduce la sparizione: la
+rende più evidente perché ora c'è una categoria (NOVITÀ) che si aspetta di
+esserci.
+
+### 4.4 Nessuna traccia nel Log
+
+`M3uIssues.active` segnala le liste uscite dall'indice **solo se**
+`indexedUrls.isNotEmpty()` (`M3uIssues.kt:39`) e `indexedListUrls()` legge dal
+registro (`M3uSourceService.kt:525-529`). Con il registro vuoto non c'è né riga
+"fuori indice" né errore: **il Log resta pulito** e il problema è invisibile
+**[riprodotto]**. Questo è il motivo per cui il rilievo arriva dall'utente e non
+da un avviso.
+
+## 5. Cosa è riprodotto e cosa è solo ipotizzato
+
+**Riprodotto leggendo il codice [riprodotto]:** la dipendenza
+registro→riga sorgente→"Cambia sorgente"; il registro solo in memoria;
+`prepare` che non risolve se non è "scaduto"; il registro che resta vuoto se
+nessuna voce si risolve; il filtro `m3uUrl != null`; `playlist()` che restituisce
+la copia anche dopo un errore; il Log silenzioso; la presenza dello stesso
+meccanismo su `main`.
+
+**Riprodotto in test [riprodotto: `M3uColdStartSourcesTest`]** la catena vera
+(registro → copia dell'indice → store cifrato → repository), con la copia della
+lista valida e il server spento: prima di C1/C2 la riga M3U non esisteva. I
+quattro test che lo fissano sono descritti in §7.
+
+**Da confermare in prova [ipotizzato]:** che nella sessione di prova l'indice
+fosse davvero "non scaduto" (cioè che il riavvio non sia caduto dopo uno degli
+orari 08:30/14:30/18:30/22:30 — altrimenti il caso sarebbe A/C); che nella
+configurazione usata ci fosse **un indirizzo diretto** e non un indice (con un
+indice, lo snapshot può salvare la situazione); che non ci siano state
+disinstallazioni o `pm clear` che abbiano tolto `m3u_index.json`.
+
+Il codice di C1/C2 non dipende da quale dei due sia vero: se l'indirizzo è
+diretto, la lista compare a freddo; se è un indice, il primo controllo
+periodico la risolve (C2) e nel frattempo non nasce nessuna riga finta. La
+prova di §8 serve quindi a **confermare la diagnosi**, non a decidere il fix.
+
+**Non è la causa [riprodotto]:** l'interruttore generale "Mostra" delle liste
+(`SharedPreferencesM3uListsVisibility`, chiave `m3u_lists_visible` in
+`fvp_sources`, acceso se assente): non è toccato dal riavvio; il permesso di
+rete; `clearCaches()` (non tocca `filesDir`); lo storico delle date (la
+correzione di `ensureDates` funziona, ma arriva **dopo** il punto in cui la
+lista è già stata filtrata).
+
+## 6. Correzione (C1 e C2 approvate e applicate)
+
+Obiettivo: **una lista configurata esiste anche a freddo**, e la copia su disco
+si usa appena c'è; nessun dato cancellato; nessun effetto su Xtream.
+
+### 6.1 C1 — il registro conosce le liste dirette `[applicato]`
+
+`M3uUrlRegistry.playlists()`: se una risoluzione in questa sessione c'è stata,
+restituisce quella (come prima). Se non c'è, ripiega su `directLists()`: le voci
+che il **contenuto** ha già dimostrato essere liste dirette (`#EXTM3U`).
+
+Il punto delicato, e il motivo per cui C1 non è una riga, è **come si riconosce
+una lista diretta senza rete**. Non basta `resolvedLists.ifEmpty {
+configuredEntries }`:
+
+- non si può dedurre dall'indirizzo (l'estensione non dice niente, e un indice
+  può finire in `.m3u8`);
+- non si può dedurre dalla sola copia dell'indice (`m3u_index.json`): quando una
+  voce **non risponde**, `resolveEntry` la salva come `[voce]` "per non perdere
+  la copia su disco". Un indice irraggiungibile è quindi indistinguibile da una
+  lista diretta leggendo lo snapshot, e il ripiego ingenuo avrebbe creato
+  esattamente le righe finte `M<n>` che si volevano evitare.
+
+Da qui `M3uDirectListStore` (`files/m3u_direct_lists.txt`): solo indirizzi,
+rielaborati dalla **sola** risoluzione riuscita (`M3uIndex.looksLikePlaylist`).
+Un indice non ci entra mai. Il registro lo riprende all'avvio, senza rete e senza
+toccare né storico né copia della lista.
+
+Le altre garanzie chieste restano, e sono nei test:
+
+| Rischio | Comportamento |
+|---|---|
+| indice interpretato come playlist | il ripiego contiene solo voci riconosciute dal contenuto; un indice non risolto non compare (§7 test 2, 4) |
+| sorgenti fittizie per un indice | l'indirizzo dell'indice non diventa mai `M<n>`: senza risposta e senza copia `playlists` resta vuoto |
+| indice intenzionalmente vuoto | `M3uIndexFailure.EMPTY` è una **risposta**: `replaceResolved(emptyList())` svuota, le liste di prima non tornano (righe su disco, Log che parla) |
+| lista rimossa dalla configurazione | `directLists()` è filtrato su `entries()`: non riappare |
+| lista disabilitata | l'interruttore vive nella riga salvata, non nel registro: resta spenta e fuori da `enabledSources()` |
+
+**Cambio di semantica, limitato e da dire**: prima, un indice che rispondeva
+senza liste faceva tornare le liste dello snapshot (`snapshot?.entries`). Ora
+`EMPTY` non ripiega più, perché "l'indice è vuoto" è una scelta di chi lo
+pubblica e non un errore passeggero. Restano invariate le altre due: copia della
+lista scaduta → rilettura; errore di rete → copia + riga d'errore.
+
+### 6.2 C2 — se non c'è nessuna lista, risolvere subito `[applicato]`
+
+`M3uIndexResolution.mustResolveNow` (funzione pura, provata a parte): vero se ci
+sono voci configurate, non si è ancora provato in questa sessione e non c'è
+nessuna lista da mostrare. `prepare()` lo usa per ignorare la scadenza;
+`isIndexRefreshDue()` per non uscire prima del controllo periodico.
+
+La forzatura è **una sola per sessione**: appena una lista c'è (anche diretta,
+ripresa dalla copia) valgono gli orari e all'avvio non parte nessuna richiesta
+(§7 test 3); dopo il primo tentativo decide `M3uRefreshSchedule`, quindi un
+indice irraggiungibile non torna in rete a ogni controllo dei 5 minuti.
+
+Aggiunta necessaria perché C2 abbia effetto visibile: `refreshM3uIfDue` ricompone
+il catalogo anche quando le parti M3U sono identiche ma **l'elenco delle liste è
+cambiato** — altrimenti le liste tornate visibili resterebbero fuori da Film
+fino al riavvio.
+
+### 6.3 C3 — dirlo quando una lista non c'è `[proposta, non applicata]`
+
+Se ci sono righe M3U salvate ma nessuna è nell'elenco, il Log deve dirlo (oggi
+`M3uIssues` tace proprio nel caso peggiore): togliere la condizione
+`indexedUrls.isNotEmpty()` e, quando il registro è vuoto, riportare "indice non
+risolto: liste non disponibili". `Sources.displayNames` va reso tollerante
+all'indirizzo assente (usa `fileNameOf(null)` → "Lista M3U"), così la riga ha un
+nome **[riprodotto: oggi è già tollerante]**.
+Nella pagina **Liste M3U** le righe salvate devono restare visibili anche senza
+indirizzo, altrimenti l'utente non ha dove intervenire: leggere da
+`storedM3uSources()` invece di `sources()`.
+Con C1/C2 il caso residuo è più stretto (indice irrisolto, un solo tentativo per
+sessione), ma resta: C3 lo rende visibile invece che silenzioso.
+
+### 6.4 C4 — non toccare Xtream
+
+Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
+alla chiave delle preferenze. Le correzioni stanno in `M3uUrlRegistry`,
+`M3uSourceService`, `M3uIndexResolution`, `M3uDirectListStore` e
+`CatalogViewModel.refreshM3uIfDue`. Gli identificativi (`m3u_<hash>`, `S1`…,
+`src1`) non cambiano: preferiti, avanzamento e righe salvate continuano a
+trovarsi.
+
+### 6.5 Le due semantiche di errore possibili `[mantenute, come richiesto]`
+
+Come oggi, una lista con la copia **scaduta** viene riletta; se la rete non
+risponde resta la copia e compare la riga d'errore (errore **non bloccante**).
+L'alternativa "prima la copia, poi la rete in sottofondo" non è stata applicata.
+
+## 7. Test aggiunti (e cosa fissano)
+
+Tutti i test del servizio partivano da `M3uUrlRegistry(emptyList())`, cioè da un
+registro che nessun test popolava: per questo il difetto non è mai emerso. I
+nuovi test passano dal percorso vero.
+
+1. `M3uUrlRegistryTest` (JVM, 8 casi): la lista diretta compare subito; un
+   indice non risolto **non** produce niente; una voce mai riconosciuta non
+   compare; una voce tolta dalla configurazione non riappare; la risoluzione
+   vince sulle liste dirette; `update(emptyList())` non svuota;
+   `replaceResolved(emptyList())` svuota; una lista scomparsa dall'indice non
+   torna col ripiego.
+2. `M3uIndexResolutionTest` (JVM, 3 casi): forzare solo senza liste e senza
+   tentativi; con una lista disponibile valgono gli orari; dopo un tentativo non
+   si insiste; niente voci, niente forzatura.
+3. `M3uColdStartSourcesTest` (Robolectric, 7 casi, catena vera registro → copia
+   dell'indice → store → repository, `MockWebServer` spento):
+   - **caso B**: server spento, copia valida → `prepare()` non fa richieste, la
+     sorgente `M1` esiste, la copia della lista c'è, catalogo con 4 voci;
+   - **NOVITÀ e ordinamento**: si ricostruiscono dallo storico, `isNovelty`
+     torna, nessuna nuova baseline, **file dello storico identico** (testo e
+     data di modifica);
+   - **caso A**: server acceso ma copia valida → `requestCount == 0` (la
+     risposta in coda non viene consumata) e la lista resta;
+   - **indice mai risolto, rete giù**: un tentativo, nessuna riga M3U, nessun
+     file di riconoscimento;
+   - **indice vuoto**: nessuna riga visibile, la riga resta in
+     `storedM3uSources()`;
+   - **lista spenta**: resta spenta dopo il riavvio e fuori da
+     `enabledSources()`;
+   - **lista diretta + indice irraggiungibile**: compare solo la lista.
+4. Un test che conferma il **non-effetto su Xtream**: con registro vuoto o
+   pieno la riga `S1`/`src1` è identica, e `m3uUrl` resta `null`.
+
+**Limite dichiarato**: il sandbox non ha JDK né Android SDK, quindi
+`./gradlew test` non è stato eseguito qui. La verifica è la CI `Android TV CI`
+(`testDebugUnitTest lintDebug`) su questo push; il risultato va letto lì e non
+dato per scontato.
+
+## 8. Come confermarlo sull'emulatore senza toccare i dati
+
+Solo letture, nessuna cancellazione: **non serve** né `pm clear` né
+disinstallare.
+
+```bash
+# 1) fermare il server della lista, poi riavviare l'app (caldo)
+adb shell am force-stop it.felixvision.tv
+adb shell am start -n it.felixvision.tv/.MainActivity
+
+# 2) le liste e lo storico ci sono ancora?
+adb shell run-as it.felixvision.tv ls -l files   # m3u_<hash>.json, m3u_novelty_*.json, m3u_index.json
+
+# 3) l'età della copia dell'indice: se è recente, siamo nel caso B (atteso rotto)
+adb shell run-as it.felixvision.tv stat -c '%y %n' files/m3u_index.json
+
+# 4) forzare il caso C (indice ritenuto scaduto), per confronto:
+#    si sposta solo il file dell'indice, senza cancellarlo
+adb shell run-as it.felixvision.tv mv files/m3u_index.json files/m3u_index.json.bak
+#    riavviare l'app: qui le liste devono comparire con la copia e la riga d'errore
+adb shell run-as it.felixvision.tv mv files/m3u_index.json.bak files/m3u_index.json
+```
+
+Con la build **di prima** di C1/C2: se in (1) "Liste M3U" non c'è ma in (4) sì,
+il caso è confermato **B** e la diagnosi è chiusa; se in (1) le liste ci sono,
+l'esito era **A/C**.
+
+Con la build **con C1/C2** il controllo cambia verso e diventa la verifica della
+correzione:
+
+```bash
+# 5) dopo il riavvio col server spento: nessuna richiesta, lista presente
+adb shell run-as it.felixvision.tv ls -l files   # deve comparire m3u_direct_lists.txt
+# 6) e il file dell'indice non deve essere stato riscritto
+adb shell run-as it.felixvision.tv stat -c '%y %n' files/m3u_index.json
+```
+
+Atteso: `m3u_direct_lists.txt` c'è, contiene **solo** l'indirizzo configurato
+(se è una lista diretta; se è un indice, il file non c'è), `m3u_index.json` ha
+la stessa data di prima, e in Film "Liste M3U" è presente con la copia.
+Se il file di riconoscimento contiene l'indirizzo di un **indice**, è un difetto:
+va segnalato, non aggirato.
+
+## 9. Cosa non è stato fatto
+
+- **C3 non è applicata**: resta la proposta di §6.3 (Log e pagina Liste M3U).
+- Nessun dato cancellato o spostato in modo permanente (i comandi di §8 sono
+  reversibili e non toccano né storico né copia della lista).
+- Nessun merge, nessuna release, nessuna installazione sulla TV fisica.
+- Nessuna modifica al percorso Xtream (`enabledSources`, archivi, chiavi delle
+  preferenze, identificativi).
+
+## 10. File toccati da C1/C2
+
+| File | Cosa cambia |
+|---|---|
+| `data/sources/M3uUrlRegistry.kt` | `directLists()`, `resolved()`, `replaceResolved()`; `playlists()` ripiega sulle liste dirette |
+| `data/m3u/M3uDirectListStore.kt` (nuovo) | `files/m3u_direct_lists.txt`: solo voci riconosciute dal contenuto |
+| `data/m3u/M3uIndexResolution.kt` (nuovo) | predicato puro: quando risolvere senza aspettare l'orario |
+| `data/sources/M3uSourceService.kt` | ripresa delle liste dirette, forzatura una volta per sessione, `EMPTY` come risposta, niente righe finte per un indice mai risolto |
+| `ui/catalog/CatalogViewModel.kt` | `refreshM3uIfDue` ricompone se l'elenco delle liste è cambiato |
+| `AppContainer.kt` | il nuovo store sulle copie locali |
+| `test/…/M3uUrlRegistryTest.kt`, `M3uIndexResolutionTest.kt`, `M3uColdStartSourcesTest.kt` (nuovi) | i test di §7 |

@@ -260,9 +260,14 @@ class CatalogViewModel(
             val m3uSources = enabledSources().filter { it.type == SourceType.M3U }
             if (!indexDue && m3uSources.isEmpty()) return
             if (!indexDue && m3uSources.none { container.m3uSourceService.isRefreshDue(it) }) return
+            // Un elenco di liste cambiato (per esempio il registro appena
+            // popolato) deve ricomporre il catalogo anche se le parti M3U sono
+            // identiche: senza questo le liste tornate visibili resterebbero
+            // fuori da Film e da "Cambia Sorgente" fino al riavvio.
+            val sourcesChanged = enabledSources().filter { it.type == SourceType.M3U } != m3uSources
             prepareM3u(forceRefresh = false)
             val refreshed = loadM3uParts(enabledSources(), forceRefresh = false)
-            if (refreshed == m3uParts) return
+            if (refreshed == m3uParts && !sourcesChanged) return
             m3uParts = refreshed
             applyCatalog(merged(), _ui.value.lastUpdateMillis ?: System.currentTimeMillis())
         } finally {

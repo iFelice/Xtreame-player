@@ -169,7 +169,7 @@ cancella i dati. Da usare solo su una TV senza dati da conservare.
 | "I miei canali" | `filesDir/fvp_my_channels.preferences_pb` | **persi** |
 | contenuti protetti / PIN | `filesDir/fvp_protected_content.preferences_pb` | **persi** (il PIN non entra mai nel backup) |
 | ordinamenti di categoria | `fvp_sort` (DataStore) | **persi**: si riparte da "Data" |
-| copia delle liste M3U, indice, **storico delle date** | `filesDir/m3u_*.json`, `m3u_novelty_*.json` | **perse**: la baseline viene ricreata, nessuna voce diventa "novità" |
+| copia delle liste M3U, indice, **storico delle date** | `filesDir/m3u_*.json`, `m3u_novelty_*.json`, `m3u_direct_lists.txt` | **perse**: la baseline viene ricreata, nessuna voce diventa "novità" |
 | `.fvpbackup` (esportato a mano) | file scelto dall'utente | **contiene** preferiti, I miei canali, nascosti, avanzamento, VPN — **non** credenziali, PIN, storico M3U |
 | cache immagini / EPG | `cacheDir` | persa comunque ("Svuota cache" non tocca `filesDir`) |
 

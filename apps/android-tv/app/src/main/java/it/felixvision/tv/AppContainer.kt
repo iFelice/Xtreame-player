@@ -41,6 +41,7 @@ import it.felixvision.tv.data.playback.ChannelVideoFormatStore
 import it.felixvision.tv.data.playback.PlaybackActivityTracker
 import it.felixvision.tv.data.progress.ProgressStore
 import it.felixvision.tv.data.sources.EncryptedSourceStore
+import it.felixvision.tv.data.m3u.M3uDirectListStore
 import it.felixvision.tv.data.m3u.M3uIndexCache
 import it.felixvision.tv.data.sources.M3uListsVisibility
 import it.felixvision.tv.data.log.IssueLogStore
@@ -399,6 +400,16 @@ class AppContainer(
         M3uIndexCache(context = context, json = json)
     }
 
+    /**
+     * Voci di `FVP_M3U_URL` già riconosciute come **lista diretta** (e non come
+     * indice): al riavvio il registro degli indirizzi è vuoto e senza questa
+     * traccia la lista non comparirebbe fra le sorgenti finché la rete non
+     * risponde. Solo indirizzi, in un file della cartella privata.
+     */
+    val m3uDirectListStore: M3uDirectListStore by lazy {
+        M3uDirectListStore(context = context)
+    }
+
     /** Sorgente "Lista M3U": download, copia, catalogo e ripresa. */
     val m3uSourceService: M3uSourceService by lazy {
         M3uSourceService(
@@ -406,6 +417,7 @@ class AppContainer(
             cache = m3uCache,
             indexCache = m3uIndexCache,
             registry = m3uUrlRegistry,
+            directListStore = m3uDirectListStore,
             // Storico delle date: vive accanto alla copia delle liste, un file
             // per sorgente. La UI non lo legge ancora.
             noveltyStore = m3uNoveltyStore,

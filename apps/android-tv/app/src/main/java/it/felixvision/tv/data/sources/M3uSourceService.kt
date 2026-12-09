@@ -10,8 +10,11 @@ import it.felixvision.tv.data.m3u.M3uClient
 import it.felixvision.tv.data.m3u.M3uDateIndex
 import it.felixvision.tv.data.m3u.M3uEntry
 import it.felixvision.tv.data.m3u.M3uFetchResult
+import it.felixvision.tv.data.m3u.M3uDirectListStore
 import it.felixvision.tv.data.m3u.M3uIndex
 import it.felixvision.tv.data.m3u.M3uIndexCache
+import it.felixvision.tv.data.m3u.M3uIndexFailure
+import it.felixvision.tv.data.m3u.M3uIndexResolution
 import it.felixvision.tv.data.m3u.M3uIndexResult
 import it.felixvision.tv.data.m3u.M3uLibrary
 import it.felixvision.tv.data.m3u.M3uPlaybackTarget
@@ -99,6 +102,12 @@ class M3uSourceService(
     private val indexCache: M3uIndexCache,
     private val registry: M3uUrlRegistry,
     /**
+     * Voci configurate già riconosciute come lista diretta: servono al primo
+     * avvio, quando il registro è vuoto e la copia dell'indice può essere
+     * ancora valida. Facoltativo: senza, il registro si popola come prima.
+     */
+    private val directListStore: M3uDirectListStore? = null,
+    /**
      * Storico delle date. Facoltativo: senza, le voci M3U restano senza data e
      * nessuna è una novità, esattamente come prima di questa funzione.
      */
@@ -134,6 +143,13 @@ class M3uSourceService(
 
     /** Errore dell'indice delle liste (non raggiungibile o non valido). */
     val indexError: StateFlow<String?> = _indexError.asStateFlow()
+
+    /**
+     * Una risoluzione delle voci configurate è già stata provata in questa
+     * sessione. Serve a [M3uIndexResolution]: la forzatura vale una volta sola.
+     */
+    @Volatile
+    private var indexAttempted: Boolean = false
 
     /** Tentativi in silenzio già avviati, per sorgente. */
     private val retryJobs = HashMap<String, Job>()
@@ -198,13 +214,28 @@ class M3uSourceService(
         val entries = registry.entries()
         if (entries.isEmpty()) return false
         val snapshot = withContext(io) { indexCache.load() }
-        if (!forceRefresh && !M3uRefreshSchedule.shouldRefresh(snapshot?.fetchedAtMillis, clock.nowMillis())) {
+        // Il registro vive in memoria: a ogni avvio riparte vuoto. Le voci già
+        // riconosciute come lista diretta tornano da qui, senza rete.
+        if (registry.directLists().isEmpty()) restoreDirectLists(snapshot)
+        val due = M3uRefreshSchedule.shouldRefresh(snapshot?.fetchedAtMillis, clock.nowMillis())
+        val mustResolve = M3uIndexResolution.mustResolveNow(
+            hasConfiguredEntries = true,
+            attempted = indexAttempted,
+            knownLists = registry.playlists(),
+        )
+        if (!forceRefresh && !due && !mustResolve) {
             return false
         }
+        indexAttempted = true
+        val knownDirect = registry.directLists().toSet()
         val gate = Semaphore(maxConcurrentDownloads.coerceAtLeast(1))
         val resolutions = coroutineScope {
             entries
-                .map { entry -> async(io) { gate.withPermit { resolveEntry(entry, snapshot) } } }
+                .map { entry ->
+                    async(io) {
+                        gate.withPermit { resolveEntry(entry, snapshot, knownDirect) }
+                    }
+                }
                 .awaitAll()
         }
         val lists = LinkedHashSet<String>()
@@ -214,6 +245,7 @@ class M3uSourceService(
             resolution.error?.let { failure = it }
         }
         _indexError.value = failure
+        rememberDirectLists(resolutions)
         val mapping = resolutions
             .filter { it.playlists.isNotEmpty() }
             .associate { it.entry to it.playlists }
@@ -227,9 +259,16 @@ class M3uSourceService(
                 )
             }
         }
-        if (lists.isEmpty()) return false
         val previous = registry.playlists()
-        registry.update(lists.toList())
+        // Tutte le voci hanno risposto: anche un elenco vuoto è una risposta
+        // vera (indice intenzionalmente vuoto) e non va coperto con le liste di
+        // prima. Se invece qualcuna non ha risposto si tiene l'ultima copia
+        // buona, come sempre.
+        if (resolutions.isNotEmpty() && resolutions.all { it.answered }) {
+            registry.replaceResolved(lists.toList())
+        } else {
+            registry.update(lists.toList())
+        }
         return registry.playlists() != previous
     }
 
@@ -263,9 +302,21 @@ class M3uSourceService(
         return cache.shouldRefresh(current.fetchedAtMillis, nowMillis)
     }
 
-    /** Vero quando l'indice va riscaricato (mai scaricato o orario passato). */
+    /**
+     * Vero quando l'indice va riscaricato: mai scaricato, orario passato, oppure
+     * nessuna lista disponibile e nessun tentativo fatto in questa sessione
+     * ([M3uIndexResolution]).
+     */
     suspend fun isIndexRefreshDue(): Boolean {
         if (registry.entries().isEmpty()) return false
+        if (M3uIndexResolution.mustResolveNow(
+                hasConfiguredEntries = true,
+                attempted = indexAttempted,
+                knownLists = registry.playlists(),
+            )
+        ) {
+            return true
+        }
         val snapshot = withContext(io) { indexCache.load() }
         return M3uRefreshSchedule.shouldRefresh(snapshot?.fetchedAtMillis, clock.nowMillis())
     }
@@ -560,28 +611,54 @@ class M3uSourceService(
     }
 
     /** Scarica una voce e stabilisce se è una lista o un indice. */
-    private suspend fun resolveEntry(entry: String, snapshot: M3uIndexCache.Snapshot?): EntryResolution =
+    private suspend fun resolveEntry(
+        entry: String,
+        snapshot: M3uIndexCache.Snapshot?,
+        knownDirect: Set<String>,
+    ): EntryResolution =
         when (val fetched = client.fetchText(entry)) {
             is M3uTextResult.Success -> {
                 if (M3uIndex.looksLikePlaylist(fetched.text)) {
-                    EntryResolution(entry = entry, playlists = listOf(entry))
+                    // Il contenuto è la lista: è l'unico caso in cui l'indirizzo
+                    // configurato può comparire fra le sorgenti senza indice.
+                    EntryResolution(
+                        entry = entry,
+                        playlists = listOf(entry),
+                        answered = true,
+                        directList = true,
+                    )
                 } else {
                     when (val index = M3uIndex.parse(fetched.text)) {
                         is M3uIndexResult.Success ->
-                            EntryResolution(entry = entry, playlists = index.urls)
+                            EntryResolution(entry = entry, playlists = index.urls, answered = true)
                         is M3uIndexResult.Failure -> EntryResolution(
                             entry = entry,
-                            playlists = snapshot?.entries?.get(entry).orEmpty(),
+                            // Un indice **vuoto** ha risposto: è una scelta di chi
+                            // lo pubblica, quindi le liste di prima non tornano
+                            // (le righe restano su disco e il Log lo dice). Gli
+                            // altri casi — testo non valido, indice troppo grande
+                            // — possono essere passeggeri: si tiene l'ultima
+                            // copia buona, come per la rete giù.
+                            playlists = if (index.reason == M3uIndexFailure.EMPTY) {
+                                emptyList()
+                            } else {
+                                snapshot?.entries?.get(entry).orEmpty()
+                            },
                             error = index.reason.message,
+                            answered = index.reason == M3uIndexFailure.EMPTY,
                         )
                     }
                 }
             }
             is M3uTextResult.Failure -> EntryResolution(
                 entry = entry,
-                // Una lista diretta non raggiungibile resta nell'elenco: la sua
-                // copia su disco può essere ancora buona.
-                playlists = snapshot?.entries?.get(entry) ?: listOf(entry),
+                // Una lista diretta già riconosciuta, o una voce con una copia
+                // dell'indice, non raggiungibile resta nell'elenco: la sua copia
+                // su disco può essere ancora buona. Un indice che non ha mai
+                // risposto, invece, non diventa una sorgente `M<n>` solo perché
+                // la rete è giù: nessun indirizzo da mostrare, nessuna riga.
+                playlists = snapshot?.entries?.get(entry)
+                    ?: if (entry in knownDirect) listOf(entry) else emptyList(),
                 error = fetched.error.message,
             )
         }
@@ -613,7 +690,73 @@ class M3uSourceService(
         val entry: String,
         val playlists: List<String>,
         val error: String? = null,
+        /** La voce ha risposto, qualunque cosa contenesse. */
+        val answered: Boolean = false,
+        /** La voce ha risposto e il contenuto era una lista (`#EXTM3U`). */
+        val directList: Boolean = false,
     )
+
+    /**
+     * Rimette nel registro le liste dirette riconosciute in un avvio
+     * precedente. Solo dalla copia su disco: nessuna rete e nessuna scrittura
+     * dei dati dell'utente.
+     *
+     * Alla prima esecuzione di questa versione l'elenco non c'è ancora: si
+     * ricostruisce da due prove che stanno già su disco, entrambe necessarie —
+     * la copia dell'indice dice `voce → [voce]` *e* esiste la copia della lista
+     * per quell'identificativo. La sola prima non basta: una voce in errore
+     * viene salvata allo stesso modo. Con la seconda, la voce è stata scaricata
+     * e analizzata come lista M3U almeno una volta.
+     */
+    private suspend fun restoreDirectLists(snapshot: M3uIndexCache.Snapshot?) {
+        val store = directListStore ?: return
+        var known = store.load()
+        if (known.isEmpty()) {
+            val entries = snapshot?.entries.orEmpty()
+            val fromCache = withContext(io) {
+                entries
+                    // voce → solo sé stessa: la forma di una lista diretta, ma
+                    // anche quella di una voce che non ha risposto.
+                    .filter { (entry, lists) -> lists == listOf(entry) }
+                    // …e per quella voce esiste la copia della lista, quindi è
+                    // stata davvero scaricata e analizzata come M3U.
+                    .filterKeys { entry -> cache.fileFor(Sources.m3uId(entry)).exists() }
+                    .keys
+                    .toList()
+            }
+            if (fromCache.isNotEmpty()) {
+                store.save(fromCache)
+                known = fromCache
+            }
+        }
+        if (known.isEmpty()) return
+        registry.markDirect(known)
+    }
+
+    /**
+     * Aggiorna l'elenco delle liste dirette dopo una risoluzione **riuscita**.
+     *
+     * Per le voci appena risolte vale il contenuto: una voce che ora è un
+     * indice esce dall'elenco, e con lei la sua riga fra le sorgenti
+     * (l'interruttore resta nella riga salvata, quindi una lista spenta non
+     * torna accesa). Le voci che non hanno risposto restano come sono: un
+     * errore di rete non fa sparire una lista diretta già riconosciuta, e non
+     * ne promuove una mai vista.
+     */
+    private suspend fun rememberDirectLists(resolutions: List<EntryResolution>) {
+        val store = directListStore ?: return
+        val previous = store.load()
+        val byEntry = resolutions.associateBy { it.entry }
+        // Le voci che hanno risposto decidono: chi ora è un indice esce
+        // dall'elenco. Chi non ha risposto resta com'era (rete giù).
+        val kept = previous.filter { entry ->
+            val resolution = byEntry[entry]
+            resolution == null || !resolution.answered || resolution.directList
+        }
+        val updated = (kept + resolutions.filter { it.directList }.map { it.entry }).distinct()
+        if (updated != previous) store.save(updated)
+        registry.markDirect(updated)
+    }
 
     companion object {
 
