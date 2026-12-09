@@ -368,10 +368,25 @@ nuovi test passano dal percorso vero.
 4. Un test che conferma il **non-effetto su Xtream**: con registro vuoto o
    pieno la riga `S1`/`src1` è identica, e `m3uUrl` resta `null`.
 
+**Esito della CI** (commit `9f990e59`): `Android TV CI` ✅ — 1423 test, 0
+falliti, lint incluso — e `Android Mobile CI` ✅ — 130 test, 0 falliti.
+
+Le tre esecuzioni precedenti erano rosse, e hanno trovato **difetti veri**:
+
+1. `da 2 a 1 lista` era considerato sospetto dal test ma non dalla regola; il
+   test diceva il contrario di quanto documentato;
+2. un URL troncato che resta sintatticamente valido (`http://server.ese`) non si
+   riconosce dal testo: il controllo sull'ospite che avevo aggiunto non poteva
+   funzionare ed è stato tolto. La difesa è sul **numero** delle liste;
+3. una lettura **incompleta** (una voce in errore o un elenco troncato)
+   sostituiva comunque in parte l'elenco: ora la regola è una sola e uniforme.
+
+Un quinto test rosso (`CatalogClientParallelTest`, limite di tempo sul
+parallelismo) è un test di tempo già instabile: non tocca queste modifiche ed è
+passato al commit successivo.
+
 **Limite dichiarato**: il sandbox non ha JDK né Android SDK, quindi
-`./gradlew test` non è stato eseguito qui. La verifica è la CI `Android TV CI`
-(`testDebugUnitTest lintDebug`) su questo push; il risultato va letto lì e non
-dato per scontato.
+`./gradlew test` non è stato eseguito qui. La verifica è la CI su questo push.
 
 ## 8. Come confermarlo sull'emulatore senza toccare i dati
 
