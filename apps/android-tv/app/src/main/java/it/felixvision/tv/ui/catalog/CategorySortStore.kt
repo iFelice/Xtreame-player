@@ -88,15 +88,6 @@ class CategorySortStore(
     fun partitionedKey(sourceId: String, section: String, categoryId: String): String =
         "${section}_${sourceId}_$categoryId"
 
-    /**
-     * Chiave dell'ordine delle liste M3U, con la categoria nella forma **locale**
-     * (`m3u_cat_0`): `<section>_m3u_<sourceId>_<categoriaLocale>`. Il prefisso
-     * `m3u` la tiene distinta sia da [partitionedKey] sia da [legacyKey]:
-     * l'ordine delle liste non viene mai letto come un ordine Xtream.
-     */
-    fun m3uKey(sourceId: String, section: String, categoryId: String): String =
-        "${section}_m3u_${sourceId}_${SourceIds.localOf(categoryId)}"
-
     /** Chiave della versione precedente, senza sorgente (`<section>_<categoryId>`). */
     fun legacyKey(section: String, categoryId: String): String = "${section}_$categoryId"
 
@@ -113,6 +104,16 @@ class CategorySortStore(
 
         /** Nome delle preferenze dell'ordinamento. */
         const val PREFERENCES_NAME = "fvp_sort"
+
+        /**
+         * Chiave dell'ordine delle liste M3U, con la categoria nella forma
+         * **locale** (`m3u_cat_0`): `<section>_m3u_<sourceId>_<categoriaLocale>`.
+         * Il prefisso `m3u` la tiene distinta sia da [partitionedKey] sia da
+         * [legacyKey]: l'ordine delle liste non viene mai letto come un ordine
+         * Xtream, nemmeno per una categoria con lo stesso nome.
+         */
+        fun m3uKey(sourceId: String, section: String, categoryId: String): String =
+            "${section}_m3u_${sourceId}_${SourceIds.localOf(categoryId)}"
 
         /**
          * Sezione dei film: la stessa stringa della chiave nelle preferenze
