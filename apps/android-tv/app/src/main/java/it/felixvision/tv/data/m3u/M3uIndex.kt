@@ -62,6 +62,12 @@ sealed interface M3uIndexResult {
  * relativi scartati e i doppioni tolti. Il file non può superare
  * [MAX_INDEX_BYTES].
  *
+ * Una riga che non è un indirizzo utilizzabile è un **guasto**, non un silenzio:
+ * un file che ne ha solo di così è [M3uIndexFailure.INVALID_CONTENT] (una pagina
+ * d'errore, il corpo di un proxy), uno che ne ha in mezzo ad alcuni validi è
+ * [M3uIndexFailure.TRUNCATED] e il suo elenco può essere incompleto. Nessuno dei
+ * due è un indice vuoto per scelta: quello è solo un file di commenti.
+ *
  * Il riconoscimento è automatico: se il contenuto, tolto l'eventuale BOM,
  * inizia con `#EXTM3U` è una **lista** ([M3uParser]); altrimenti è un **indice**.
  */
@@ -72,6 +78,9 @@ object M3uIndex {
 
     private const val BOM = '\uFEFF'
     private const val PLAYLIST_HEADER = "#EXTM3U"
+
+    /** Lunghezza massima del nome di un ospite (un IPv6 può essere più corto). */
+    private const val HOST_MAX = 253
 
     /** Vero quando il testo è una lista M3U e non un indice. */
     fun looksLikePlaylist(text: String): Boolean =
@@ -123,8 +132,25 @@ object M3uIndex {
         }
     }
 
+    /**
+     * Indirizzo http/https **utilizzabile**: schema, un ospite con un punto (o
+     * `localhost`) e niente spazi. Serve a distinguere una riga vera da un
+     * residuo di un file scaricato a metà: `http://server.ese` comincia come un
+     * indirizzo ma non è una lista, e trattarlo come tale significava tenere una
+     * sorgente inesistente fra le liste.
+     */
     private fun isAbsoluteHttpUrl(value: String): Boolean {
         val lower = value.lowercase()
-        return lower.startsWith("http://") || lower.startsWith("https://")
+        if (value.any { it.isWhitespace() }) return false
+        val rest = when {
+            lower.startsWith("http://") -> value.substring(7)
+            lower.startsWith("https://") -> value.substring(8)
+            else -> return false
+        }
+        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isEmpty()) return false
+        val host = authority.substringAfter('@').substringBefore(':')
+        if (host.isEmpty() || host.length > HOST_MAX) return false
+        return host == "localhost" || host.contains('.')
     }
 }

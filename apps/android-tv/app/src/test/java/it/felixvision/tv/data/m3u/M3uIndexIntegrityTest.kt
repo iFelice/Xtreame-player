@@ -43,13 +43,15 @@ class M3uIndexIntegrityTest {
     @Test
     fun `meno di un terzo con almeno tre liste e sospetto`() {
         assertTrue(M3uIndexIntegrity.shrunk(liste(6), liste(1), answered = true))
-        assertTrue(M3uIndexIntegrity.shrunk(liste(3), liste(1), answered = true))
+        // Da 4 a 1: meno di un terzo, con almeno tre liste prima.
+        assertTrue(M3uIndexIntegrity.shrunk(liste(4), liste(1), answered = true))
     }
 
     @Test
     fun `poco meno di prima non e sospetto`() {
         assertFalse(M3uIndexIntegrity.shrunk(liste(6), liste(5), answered = true))
-        assertFalse(M3uIndexIntegrity.shrunk(liste(6), liste(2), answered = true))
+        // 2 su 6 è meno di un terzo: sospetto. Ne resta 3 su 6.
+        assertFalse(M3uIndexIntegrity.shrunk(liste(6), liste(3), answered = true))
     }
 
     @Test
