@@ -1192,9 +1192,19 @@ class M3uRemovalConfirmationTest {
         val index = indexPath()
         val uno = lista(1)
         val due = lista(2)
-        seedIndex(uno)
+        // Cartella pulita ma con la copia dell'indice: `due` è conosciuta, così
+        // una lettura che la omette produce una proposta da esaminare.
+        val dir = freshDir("log-risoluzione")
+        withContext(Dispatchers.IO) {
+            M3uIndexCache(cacheDir = dir).save(
+                M3uIndexCache.Snapshot(
+                    fetchedAtMillis = 0L,
+                    entries = mapOf(index to listOf(uno, due)),
+                ),
+            )
+        }
         val registry = M3uUrlRegistry(listOf(index))
-        val service = service(registry, dir = freshDir("log-risoluzione"))
+        val service = service(registry, dir = dir)
 
         it.felixvision.tv.core.AppLog.capture()
         try {
@@ -1220,11 +1230,13 @@ class M3uRemovalConfirmationTest {
                 ultima.contains("pulita=false"),
             )
 
-            // Rilettura di una conferma: riga dedicata, con l'esito.
-            server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno, due)))
-            service.prepare(forceRefresh = true)
+            // Una lettura che omette `due` fa nascere la proposta.
             server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
-            service.confirmRemoval(service.pendingRemoval.value!!.fingerprint)
+            service.prepare(forceRefresh = true)
+            val proposta = service.pendingRemoval.value!!
+            // Rilettura di una conferma: riga dedicata, con l'esito.
+            server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+            service.confirmRemoval(proposta.fingerprint)
             assertTrue(
                 "la rilettura della conferma si vede",
                 it.felixvision.tv.core.AppLog.captured().any {
