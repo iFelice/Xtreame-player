@@ -421,11 +421,17 @@ class M3uSourceService(
             current += resolution.playlists
         }
         val confirmed = registry.confirmedRemovedLists()
+        // Proposta già salvata: le sue liste sono **conosciute** (l'utente deve
+        // ancora decidere). Senza questo, una copia dell'indice scritta da una
+        // versione precedente — che non le conteneva — cancellerebbe la proposta
+        // al primo aggiornamento del catalogo dopo l'aggiornamento dell'app.
+        val saved = removalStore?.let { withContext(io) { it.load() } }
         val known = LinkedHashSet<String>()
         known += registry.playlists()
         // La copia dell'indice non ripropone le liste già confermate fuori
         // indice: non è un fatto nuovo, è una decisione già presa.
         known += snapshot?.entries.orEmpty().values.flatten().filter { it !in confirmed }
+        known += saved?.removed.orEmpty().filter { it !in confirmed }
         // Elenco di lavoro: con una lettura pulita è quello letto; altrimenti si
         // tiene tutto quello che si conosceva, più quello che si è appena letto.
         val effective = if (cleanRead) current.toList() else (known + current).toList()
@@ -437,11 +443,12 @@ class M3uSourceService(
             M3uRemovalRules.removed(known, current)
         } else {
             // Lettura non pulita (rete, contenuto malformato, troncato): non c'è
-            // nessuna rimozione da proporre. La proposta di prima resta com'era —
-            // ma se nel frattempo la lista è tornata nei dati noti non la si
-            // ripropone.
-            (removalStore?.let { withContext(io) { it.load() } }?.removed.orEmpty())
-                .filter { it !in current }
+            // niente da decidere, quindi la proposta di prima resta **com'era**.
+            // Non si filtra nemmeno con `current`: su una lettura fallita `current`
+            // è la copia salvata, che può contenere la lista in attesa (proprio
+            // perché la copia la conserva) e la proposta sparirebbe da sola. Solo
+            // una lettura pulita può dire che una lista è tornata.
+            saved?.removed.orEmpty()
         }
         val pending = if (removal.isEmpty()) {
             null
