@@ -113,6 +113,15 @@ sealed interface RemovalAction {
     }
 
     data object NothingPending : RemovalAction
+    /**
+     * Una conferma era già in corso: questa non ha fatto niente, **nemmeno
+     * rileggere l'indice**. Due pressioni ravvicinate lanciavano due conferme in
+     * parallelo: la seconda aspettava il suo turno dentro il mutex e poi
+     * applicava la proposta che la prima aveva appena verificato, senza un
+     * secondo OK. La rimozione deve restare legata a **un** gesto.
+     */
+    data object Busy : RemovalAction
+
     data class Unavailable(val reason: String) : RemovalAction
 }
 
@@ -283,6 +292,14 @@ class M3uSourceService(
 
     /** Serializza le risoluzioni dell'indice: una alla volta, mai sovrapposte. */
     private val prepareMutex = Mutex()
+
+    /**
+     * Una conferma di rimozione alla volta. `tryLock`: se un'altra è in corso,
+     * la seconda risponde [RemovalAction.Busy] invece di mettersi in coda —
+     * accodarsi significherebbe applicare la proposta verificata dalla prima
+     * senza un nuovo OK.
+     */
+    private val confirmationGate = Mutex()
 
     /**
      * Progressivo delle risoluzioni. Ogni esito (anche quello di una lettura
@@ -749,6 +766,20 @@ class M3uSourceService(
      */
     suspend fun confirmRemoval(fingerprint: String): RemovalAction {
         val store = removalStore ?: return RemovalAction.Unavailable("nessuna proposta")
+        // Un gesto alla volta: una seconda pressione mentre la rilettura è in
+        // corso non deve accodarsi e applicare al posto della prima.
+        if (!confirmationGate.tryLock()) return RemovalAction.Busy
+        try {
+            return confirmRemovalLocked(store, fingerprint)
+        } finally {
+            confirmationGate.unlock()
+        }
+    }
+
+    private suspend fun confirmRemovalLocked(
+        store: M3uRemovalStore,
+        fingerprint: String,
+    ): RemovalAction {
         val pending = withContext(io) { store.load() } ?: return RemovalAction.NothingPending
         // Una proposta senza lettura pulita non è una domanda: non c'è un
         // contenuto esaminato a cui legare l'OK.

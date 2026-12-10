@@ -898,6 +898,7 @@ class SettingsViewModel(
                 "Fatto: ${action.removed} liste escono dal catalogo. Copia, storico, preferiti e scelte restano."
             }
         is RemovalAction.Stale -> staleText(action.reason)
+        RemovalAction.Busy -> "C'è già una verifica in corso: aspetta che finisca."
         RemovalAction.NothingPending -> "Non c'è più niente da confermare."
         is RemovalAction.Unavailable ->
             if (action.reason.isBlank()) "Azione non disponibile adesso."

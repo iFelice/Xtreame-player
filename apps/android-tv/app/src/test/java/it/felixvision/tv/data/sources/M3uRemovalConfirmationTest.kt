@@ -841,6 +841,47 @@ class M3uRemovalConfirmationTest {
     }
 
     @Test
+    fun `due conferme in parallelo non ne applicano una senza il secondo OK`() = runBlocking {
+        // Due pressioni ravvicinate su "Conferma la rimozione" (o il tocco che
+        // arriva due volte) lanciavano **due** conferme in parallelo: la seconda
+        // aspettava il suo turno dentro il mutex e applicava la proposta che la
+        // prima aveva verificato. Una sola deve lavorare, l'altra rispondere
+        // "in corso" senza toccare niente.
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        service.prepare(forceRefresh = true)
+        val shown = service.pendingRemoval.value!!
+
+        // Prima conferma: la rilettura tarda, così la seconda pressione arriva
+        // mentre la prima è in corso.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody(indexBody(uno))
+                .setBodyDelay(300, java.util.concurrent.TimeUnit.MILLISECONDS),
+        )
+        val first = async(Dispatchers.Default) { service.confirmRemoval(shown.fingerprint) }
+        delay(80)
+        val second = service.confirmRemoval(shown.fingerprint)
+
+        assertEquals(
+            "la seconda non si accoda: non applica niente",
+            RemovalAction.Busy,
+            second,
+        )
+        assertEquals(
+            "e la prima fa il suo lavoro",
+            RemovalAction.Applied(1),
+            first.await(),
+        )
+        assertEquals("una sola lista esce", listOf(uno), registry.playlists())
+    }
+
+    @Test
     fun `una proposta in attesa sopravvive a un riavvio chiuso e non perde la lista`() = runBlocking {
         val index = indexPath()
         val uno = lista(1)
