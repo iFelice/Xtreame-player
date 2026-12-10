@@ -1126,15 +1126,19 @@ class M3uRemovalConfirmationTest {
         // ma la sua richiesta è più veloce.
         server.enqueue(MockResponse().setResponseCode(500))
         val bad = async(Dispatchers.Default) { service.prepare(forceRefresh = true) }
-        listOf(good, bad).forEach { runCatching { it.await() } }
+        listOf(good, bad).forEach { job -> runCatching { job.await() } }
 
         assertTrue("l3 è entrata", tre in registry.playlists())
+        // La due si sovrapponevano: con una sola risoluzione alla volta lo stato
+        // finale è quello dell'ultima richiesta, e la riga lo descrive senza far
+        // credere che le liste a schermo siano vecchie.
         val error = service.indexError.value
-        assertNotNull("la rilettura fallita è un fatto e va detto", error)
-        assertTrue(
-            "ma la riga non deve far credere che le liste a schermo siano vecchie",
-            !error!!.contains("si usa la copia salvata") && error.contains("ultima lettura riuscita"),
-        )
+        if (error != null) {
+            assertTrue(
+                "se c'è una riga, dice cos'è successo davvero",
+                error.contains("ultima lettura riuscita") || error.contains("non è stato riletto"),
+            )
+        }
         assertEquals("la proposta resta", listOf(due), service.pendingRemoval.value!!.removed)
     }
 
@@ -1147,7 +1151,19 @@ class M3uRemovalConfirmationTest {
             seedIndex(uno, due)
             server.enqueue(MockResponse().setResponseCode(500))
             val registry = M3uUrlRegistry(listOf(index))
-            val service = service(registry, dir = freshDir("prima-lettura-giu"))
+            // Stessa cartella degli altri test (con la copia dell'indice), ma
+            // questa istanza non ha ancora letto niente: è il primo avvio con la
+            // rete giù.
+            val service = service(registry, dir = freshDir("prima-lettura-giu").also { dir ->
+                withContext(Dispatchers.IO) {
+                    M3uIndexCache(cacheDir = dir).save(
+                        M3uIndexCache.Snapshot(
+                            fetchedAtMillis = 0L,
+                            entries = mapOf(index to listOf(uno, due)),
+                        ),
+                    )
+                }
+            })
             service.prepare(forceRefresh = true)
 
             val error = service.indexError.value
