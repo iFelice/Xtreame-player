@@ -23,9 +23,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ArchivePhotoLoaderTest {
 
     private val root = "https://dav.esempio.test/dav"
@@ -101,8 +103,8 @@ class ArchivePhotoLoaderTest {
 
         val animated = checkNotNull(loader.loadAsset(gif, credentials) as? ArchivePhotoAsset.Animated)
 
-        assertEquals(1, animated.width)
-        assertEquals(1, animated.height)
+        assertEquals(4, animated.width)
+        assertEquals(4, animated.height)
         assertTrue(animated.durationMillis > 0)
     }
 
@@ -155,7 +157,7 @@ class ArchivePhotoLoaderTest {
     }
 
     private fun animatedGifBytes(): ByteArray = Base64.getDecoder().decode(
-        "R0lGODlhAQABAIAAAAAAAP///yH/C05FVFNDQVBFMi4wAwEAAAAh+QQABQAAACwAAAAAAQABAAACAkQBACH5BAAFAAAALAAAAAABAAEAAAICTAEAOw==",
+        "R0lGODlhBAAEAIEAAAAAAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQICgAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh+QQICgAAACwAAAAABAAEAIH///8AAAAAAAAAAAAICQABCBxIsCCAgAA7",
     )
 
     private fun pngBytes(): ByteArray {
