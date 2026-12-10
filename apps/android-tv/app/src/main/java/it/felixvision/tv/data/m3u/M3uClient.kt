@@ -123,7 +123,7 @@ class M3uClient(
                 M3uTextResult.Success(M3uParser.decode(bytes))
             }
         } catch (timeout: InterruptedIOException) {
-            AppLog.w("Indice M3U: lettura scaduta (${timeout.javaClass.simpleName})")
+            AppLog.warn("Indice M3U: lettura scaduta (${timeout.javaClass.simpleName})")
             M3uTextResult.Failure(M3uFetchResult.Failure(M3uFetchFailure.TIMEOUT))
         } catch (error: IOException) {
             // Il messaggio dell'eccezione distingue i casi che l'utente vede uguali:
@@ -131,7 +131,7 @@ class M3uClient(
             // l'inoltro manca), "unexpected end of stream" (la risposta si è
             // chiusa a metà), "failed to connect to /127.0.0.1" (nessuna rotta).
             // Senza questa riga una rilettura fallita non lasciava traccia.
-            AppLog.w(
+            AppLog.warn(
                 "Indice M3U: lettura fallita (${error.javaClass.simpleName}: ${error.message})",
             )
             M3uTextResult.Failure(M3uFetchResult.Failure(M3uFetchFailure.UNREACHABLE))

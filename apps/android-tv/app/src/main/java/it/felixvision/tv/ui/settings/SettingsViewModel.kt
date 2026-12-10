@@ -804,7 +804,7 @@ class SettingsViewModel(
             val action = runCatching {
                 container.m3uSourceService.confirmRemoval(fingerprint)
             }.getOrElse {
-                AppLog.w("Rimozione: la conferma non è finita", it)
+                AppLog.warn("Rimozione: la conferma non è finita", it)
                 RemovalAction.Unavailable(it.message.orEmpty())
             }
             // Una riga per ogni conferma: esito e motivo tecnico della rilettura.

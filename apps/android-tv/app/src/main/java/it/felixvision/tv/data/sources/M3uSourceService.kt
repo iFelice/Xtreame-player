@@ -489,15 +489,6 @@ class M3uSourceService(
         if (stamp == resolveStamp) {
             _indexError.value = diagnosis
         }
-        // Traccia della risoluzione: fino a qui l'app non scriveva **niente** sulle
-        // liste M3U in logcat, quindi una rilettura che non arrivava (o che
-        // arrivava senza liste) non si poteva osservare dall'esterno. Una riga per
-        // risoluzione, senza indirizzi: voci, liste lette, esito e motivo.
-        AppLog.info(
-            "Indice M3U: voci=${entries.size} lette=${current.size} " +
-                "pulita=$cleanRead sospetta=${suspicious.isNotEmpty()} " +
-                (diagnosis?.let { "diagnosi=$it" } ?: "diagnosi=nessuna"),
-        )
         rememberDirectLists(resolutions)
         // Lettura **pulita per forma**: ogni voce ha risposto e nessuna risposta
         // era troncata o con righe non valide. Solo in quel caso si può parlare
@@ -522,6 +513,15 @@ class M3uSourceService(
             if (resolution.emptyAnswer) continue
             current += resolution.playlists
         }
+        // Traccia della risoluzione: fino a qui l'app non scriveva **niente** sulle
+        // liste M3U in logcat, quindi una rilettura che non arrivava (o che
+        // arrivava senza liste) non si poteva osservare dall'esterno. Una riga per
+        // risoluzione, senza indirizzi: voci, liste lette, esito e motivo.
+        AppLog.info(
+            "Indice M3U: voci=${entries.size} lette=${current.size} " +
+                "pulita=$cleanRead sospetta=${suspicious.isNotEmpty()} " +
+                (diagnosis?.let { "diagnosi=$it" } ?: "diagnosi=nessuna"),
+        )
         val confirmed = registry.confirmedRemovedLists()
         // Proposta già salvata: le sue liste sono **conosciute** (l'utente deve
         // ancora decidere). Senza questo, una copia dell'indice scritta da una
