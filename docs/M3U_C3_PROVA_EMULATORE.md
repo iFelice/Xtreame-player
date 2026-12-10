@@ -589,17 +589,15 @@ Da fare **dopo** V3, senza cancellare la proposta e senza confermare niente se
 non negli ultimi due passi.
 
 **V7 — indice invariato: la conferma funziona.**
-Serve un momento in cui la rilettura è dovuta: premere *Aggiorna catalogo* (che
-ha appena letto, quindi entro 5 minuti non rilegge) **non** basta a provare la
-rilettura. Per vederla:
+La conferma rilegge **sempre** l'indice, quindi non serve aspettare niente:
 
-1. lasciar passare la validità delle 5 minuti (o riavviare l'app: la proposta si
-   rilegge da disco e `FRESH_READ_MILLIS` non è più valido);
-2. aprire **Account › Liste M3U**, toccare *Conferma la rimozione* con l'indice
-   ancora su `l1`;
+1. aprire **Account › Liste M3U** con una proposta **verificata** visibile e
+   l'indice ancora su `l1`;
+2. toccare *Conferma la rimozione*;
 3. esito atteso: riga «Fatto: 1 lista esce dal catalogo…», la lista va in **Non
-   più nell'indice**, `m3u_removals_pending.json` sparisce, `m3u_removed_lists.json`
-   compare.
+   più nell'indice**, `m3u_removals_pending.json` sparisce,
+   `m3u_removed_lists.json` compare. Nel Log compare una richiesta in più
+   all'indice (`8099` nei log del server): è la rilettura della conferma.
 
 **V8 — rete giù alla conferma: non si applica.**
 Con una proposta **verificata** visibile:
@@ -609,8 +607,10 @@ Con una proposta **verificata** visibile:
 3. esito atteso: riga «Niente è cambiato: l'indice non è stato riletto…», le
    liste restano attive, il riquadro resta, `m3u_removed_lists.json` **non
    cambia**, e compare il pulsante *Riprova*;
-4. riaccendere il server, premere *Riprova* con l'indice ancora `l1`: la
-   rimozione si applica (una sola lettura, nessun nuovo aggiornamento).
+4. riaccendere il server e premere *Riprova*: esito atteso «Verifica rifatta: le
+   liste sparite ci sono ancora. **Niente è uscito dal catalogo: serve una nuova
+   conferma**» — il riquadro è ancora lì, con *Conferma la rimozione* attivo;
+5. toccare *Conferma la rimozione* (secondo OK): ora la rimozione si applica.
 
 **V9 — indice cambiato: la conferma vecchia non vale più.**
 Con una proposta visibile su `l1`:
@@ -621,7 +621,15 @@ Con una proposta visibile su `l1`:
    nessuna lista esce dal catalogo, la proposta resta finché non si aggiorna il
    catalogo.
 
-Da annotare nella tabella §5: per V7–V9 bastano le tre righe (esito, file, Log).
+**V10 — indice cambiato subito dopo l'anteprima (entro pochi secondi).**
+Con una proposta appena nata:
+
+1. cambiare l'indice (aggiungere `l3`) senza riaprire la pagina;
+2. premere *Conferma la rimozione*: la rilettura vede il contenuto nuovo, quindi
+   esito «L'indice è cambiato…», niente applicato.
+
+Da annotare nella tabella §5: per V7–V10 bastano le righe (esito a schermo,
+file, Log) più la riga del server che mostra la richiesta di rilettura.
 
 ## 9. Cosa non si fa
 

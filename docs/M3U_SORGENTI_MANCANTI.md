@@ -427,33 +427,49 @@ indirizzi`, `un indice svuotato chiede conferma…` con l'asserzione che sia una
 domanda (servizio); `una proposta non verificabile si vede ma non si conferma`,
 `una conferma rifiutata resta spiegata a schermo` (pagina).
 
-### 6.8 Cosa fa la conferma, esattamente (dopo `10fc32f7`)
+### 6.8 Cosa fa la conferma, esattamente (dopo `824a05bd`)
 
 La conferma di una rimozione **non** si limita a leggere l'impronta salvata:
-rilegge l'indice e applica solo se il contenuto attuale è ancora quello
-esaminato.
+rilegge **sempre** l'indice, anche quando l'anteprima è stata aggiornata pochi
+secondi prima, e applica solo se il contenuto attuale è ancora quello esaminato.
 
 | Passo | Cosa succede | Se non torna |
 |---|---|---|
-| 1 | La proposta salvata deve essere **verificata** e avere l'impronta mostrata | `Stale(UnverifiedLapse)` |
-| 2 | Se il catalogo è stato risolto entro `FRESH_READ_MILLIS` (5 min) si usa quella lettura, altrimenti **si rilegge l'indice** (una richiesta per voce configurata, fuori dal lock) | rete giù / risposta troncata / righe non valide ⇒ `Stale(Unreadable)` |
-| 3 | Una delle liste da togliere è ancora nell'indice riletto | `Stale(Returned)` |
-| 4 | `fingerprint(current + removed)` calcolato adesso ≠ impronta esaminata | `Stale(Changed)` |
-| 5 | Tutto torna: `Applied`. Le liste escono dal catalogo, la riga resta in "Non più nell'indice" | — |
+| 1 | La proposta salvata deve essere **verificata** e avere l'impronta mostrata | `Stale(UnverifiedLapse)` / `Stale(Changed)` |
+| 2 | **Rilettura dell'indice** (una richiesta per voce configurata, fuori dal lock) — nessuna scorciatoia temporale | rete giù / risposta troncata / righe non valide / indice vuoto per errore ⇒ `Stale(Unreadable)` |
+| 3 | Nel frattempo un'altra risoluzione dell'indice o un cambio di voci configurate | `Stale(Superseded)` |
+| 4 | Nel frattempo la proposta salvata è cambiata, annullata o rifatta | `Stale(Superseded)` |
+| 5 | Una delle liste da togliere è ancora nell'indice riletto | `Stale(Returned)` |
+| 6 | `fingerprint(current + removed)` calcolato adesso ≠ impronta esaminata | `Stale(Changed)` |
+| 7 | Tutto torna: `Applied`. Le liste escono dal catalogo, la riga resta in "Non più nell'indice" | — |
 
 In **tutti** i casi di rifiuto la proposta resta salvata e visibile, le liste
-restano attive e niente viene scritto in `m3u_removed_lists.json`. Dopo un
-`Unreadable` la pagina offre **Riprova** (`reconfirmRemoval()`): una sola
-rilettura, nessun secondo giro di aggiornamento del catalogo.
+restano attive e niente viene scritto in `m3u_removed_lists.json`.
 
-**Finestra residua.** Fra la rilettura del passo 2 e l'applicazione del passo 5
-non c'è nessuna attesa di rete: restano solo la scrittura dei due file e
-l'aggiornamento del registro (nessuna I/O di rete), perché la conferma tiene il
-mutex solo per quella parte. Un indice che cambia in quei millisecondi non viene
-visto; se cambia **dopo**, la lettura successiva riconcilia (le aggiunte
-rientrano da sole, le sparizioni tornano come proposta). Il caso "catalogo letto
-entro 5 minuti" è invece una finestra fino a 5 minuti, dichiarata: è la stessa
-istantanea su cui l'utente ha dato l'OK, quindi non c'è nulla di non visto.
+**Riprova.** Dopo un `Unreadable` la pagina offre *Riprova*
+(`reverifyRemoval()`): rilegge l'indice e, se la proposta è ancora valida,
+**rinnova la verifica** — non applica niente. La rimozione resta dietro a un
+secondo OK esplicito su *Conferma la rimozione*: l'unico gesto che toglie liste
+dal catalogo è sempre un tocco volontario su un riquadro che dice cosa succede.
+
+**Finestra residua (dichiarata).** Una rilettura non rende l'operazione atomica:
+
+1. *Fra la risposta del server e la scrittura* restano i controlli del passo 3–6
+   e due scritture di file, senza attese di rete. Durata tipica: pochi
+   millisecondi. Se l'indice cambia in quella frazione di secondo, la rimozione
+   viene applicata su una verità leggermente più vecchia.
+2. *Il server può servire una risposta che è già vecchia* (cache CDN, file
+   aggiornato un istante dopo): anche una rilettura perfetta fotografa il passato.
+3. *Dopo l'applicazione* nessuno rilegge per confermare: se l'indice cambia un
+   istante dopo, la lista resta "Non più nell'indice" fino alla risoluzione
+   successiva, che la riporta in catalogo con il suo stato salvato (o propone una
+   nuova rimozione, con la solita conferma).
+
+Non esiste quindi una garanzia "atomica" rispetto a modifiche remote: la
+garanzia è che **nessuna rimozione avviene senza una lettura riuscita, certa e
+coerente con l'impronta esaminata, e senza un OK esplicito dell'utente**.
+Ridurre la finestra a zero richiederebbe un indice con versione/ETag e una
+condizione di scrittura lato server: fuori dal perimetro di questa funzione.
 
 ### 6.4 C4 — non toccare Xtream
 

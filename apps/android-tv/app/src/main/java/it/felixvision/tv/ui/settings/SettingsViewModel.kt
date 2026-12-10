@@ -19,6 +19,7 @@ import it.felixvision.tv.data.log.IssueEntry
 import it.felixvision.tv.data.log.IssueLog
 import it.felixvision.tv.data.sources.M3uErrorRow
 import it.felixvision.tv.data.sources.RemovalAction
+import it.felixvision.tv.data.sources.RemovalReverification
 import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.Sources
 import it.felixvision.tv.data.sources.SourceType
@@ -830,25 +831,34 @@ class SettingsViewModel(
      */
     fun retryRemoval() {
         viewModelScope.launch {
-            val action = runCatching {
-                container.m3uSourceService.reconfirmRemoval()
-            }.getOrElse { RemovalAction.Unavailable(it.message.orEmpty()) }
-            if (action is RemovalAction.Applied) {
-                container.sourceRepository.notifyChanged()
+            val outcome = runCatching {
+                container.m3uSourceService.reverifyRemoval()
+            }.getOrElse {
+                RemovalReverification.Unavailable(it.message.orEmpty())
             }
+            // Il "riprova" **non** toglie niente dal catalogo: rinnova solo la
+            // verifica. La rimozione resta dietro a un nuovo OK esplicito.
             refreshSources()
             _ui.update {
                 it.copy(
-                    removalMessage = removalActionText(action),
-                    removalNotice = if (action is RemovalAction.Stale) {
-                        removalActionText(action)
-                    } else {
-                        null
+                    removalMessage = reverifyText(outcome),
+                    removalNotice = when (outcome) {
+                        is RemovalReverification.Refused -> staleText(outcome.reason)
+                        else -> null
                     },
                 )
             }
             runCatching { container.m3uIssueCollector.refresh() }
         }
+    }
+
+    private fun reverifyText(outcome: RemovalReverification): String = when (outcome) {
+        is RemovalReverification.Verified -> M3uRemovalPanel.REVERIFIED
+        is RemovalReverification.Refused -> staleText(outcome.reason)
+        RemovalReverification.NothingPending -> "Non c'è più niente da confermare."
+        is RemovalReverification.Unavailable ->
+            if (outcome.reason.isBlank()) "Azione non disponibile adesso."
+            else "Azione non disponibile: ${outcome.reason}."
     }
 
     /** Annulla la verifica: niente cambia, le liste restano attive. */
@@ -873,20 +883,24 @@ class SettingsViewModel(
             } else {
                 "Fatto: ${action.removed} liste escono dal catalogo. Copia, storico, preferiti e scelte restano."
             }
-        is RemovalAction.Stale -> when (action.reason) {
-            // La proposta è rimasta senza verifica: non c'è un contenuto esaminato.
-            RemovalAction.Stale.Reason.UnverifiedLapse -> M3uRemovalPanel.NOT_VERIFIED
-            // L'indice riletto non è più quello dell'anteprima.
-            RemovalAction.Stale.Reason.Changed -> M3uRemovalPanel.STALE
-            // Nessuna certezza sul contenuto attuale: non si applica "alla cieca".
-            RemovalAction.Stale.Reason.Unreadable -> M3uRemovalPanel.UNREADABLE
-            // Una delle liste è tornata: non c'è più niente da rimuovere.
-            RemovalAction.Stale.Reason.Returned -> M3uRemovalPanel.RETURNED
-        }
+        is RemovalAction.Stale -> staleText(action.reason)
         RemovalAction.NothingPending -> "Non c'è più niente da confermare."
         is RemovalAction.Unavailable ->
             if (action.reason.isBlank()) "Azione non disponibile adesso."
             else "Azione non disponibile: ${action.reason}."
+    }
+
+    private fun staleText(reason: RemovalAction.Stale.Reason): String = when (reason) {
+        // La proposta è rimasta senza verifica: non c'è un contenuto esaminato.
+        RemovalAction.Stale.Reason.UnverifiedLapse -> M3uRemovalPanel.NOT_VERIFIED
+        // L'indice riletto non è più quello dell'anteprima.
+        RemovalAction.Stale.Reason.Changed -> M3uRemovalPanel.STALE
+        // Nessuna certezza sul contenuto attuale: non si applica "alla cieca".
+        RemovalAction.Stale.Reason.Unreadable -> M3uRemovalPanel.UNREADABLE
+        // Una delle liste è tornata: non c'è più niente da rimuovere.
+        RemovalAction.Stale.Reason.Returned -> M3uRemovalPanel.RETURNED
+        // Qualcosa è cambiato durante la richiesta: conferma annullata.
+        RemovalAction.Stale.Reason.Superseded -> M3uRemovalPanel.SUPERSEDED
     }
 
     private suspend fun refreshNoveltyRows() {
