@@ -1185,6 +1185,52 @@ class M3uRemovalConfirmationTest {
         }
 
     @Test
+    fun `un rifiuto per rilettura fallita dice il motivo (rete, troncato, contenuto)`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry, dir = freshDir("motivo-rifiuto"))
+        service.prepare(forceRefresh = true)
+        val shown = service.pendingRemoval.value!!
+
+        // (a) rete
+        server.enqueue(MockResponse().setResponseCode(500))
+        service.confirmRemoval(shown.fingerprint)
+        assertEquals(
+            "il motivo è la risposta del server",
+            "La lista ha risposto con un errore (500)",
+            service.lastRecheckProblem,
+        )
+
+        // (b) risposta troncata: ha risposto, ma non è una risposta certa
+        server.enqueue(MockResponse().setResponseCode(200).setBody("$uno\nsegu"))
+        service.reverifyRemoval()
+        assertEquals(
+            "il motivo è la risposta incompleta",
+            it.felixvision.tv.data.m3u.M3uIndexFailure.TRUNCATED.message,
+            service.lastRecheckProblem,
+        )
+
+        // (c) contenuto inutilizzabile
+        server.enqueue(MockResponse().setResponseCode(200).setBody("<html>errore</html>"))
+        service.reverifyRemoval()
+        assertEquals(
+            "il motivo è il contenuto",
+            it.felixvision.tv.data.m3u.M3uIndexFailure.INVALID_CONTENT.message,
+            service.lastRecheckProblem,
+        )
+
+        // (d) una rilettura riuscita azzera il motivo
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        service.reverifyRemoval()
+        assertNull("niente da segnalare", service.lastRecheckProblem)
+        assertEquals("e nessuna lista è uscita", listOf(uno, due), registry.playlists())
+    }
+
+    @Test
     fun `senza proposta la conferma non fa niente`() = runBlocking {
         val registry = M3uUrlRegistry(listOf(indexPath()))
         val service = service(registry)

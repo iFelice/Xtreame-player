@@ -800,7 +800,9 @@ class SettingsViewModel(
             // La conferma rilegge l'indice prima di applicare: se non ci riesce
             // (o se è cambiato) non toglie niente e conserva la proposta. La
             // spiegazione mostrata dipende dal motivo, non da un "non si sa".
-            val action = runCatching {
+            // Il motivo tecnico della rilettura fallita (rete, contenuto, …) non si
+        // mostra come messaggio generico: serve nella riga del Log.
+        val action = runCatching {
                 container.m3uSourceService.confirmRemoval(fingerprint)
             }.getOrElse { RemovalAction.Unavailable(it.message.orEmpty()) }
             if (action is RemovalAction.Applied) {
@@ -814,7 +816,7 @@ class SettingsViewModel(
                     // Se la conferma è stata rifiutata, la spiegazione resta
                     // visibile anche se la proposta a schermo nel frattempo cambia.
                     removalNotice = if (action is RemovalAction.Stale) {
-                        removalActionText(action)
+                        staleTextWithReason(action.reason)
                     } else {
                         null
                     },
@@ -888,6 +890,19 @@ class SettingsViewModel(
         is RemovalAction.Unavailable ->
             if (action.reason.isBlank()) "Azione non disponibile adesso."
             else "Azione non disponibile: ${action.reason}."
+    }
+
+    /**
+     * Come [staleText], ma per un rifiuto dovuto a una rilettura fallita aggiunge
+     * il motivo tecnico (rete, risposta incompleta, contenuto, indice troppo
+     * grande): senza, l'utente vede un "no" e non sa se riprovare, aspettare o
+     * correggere l'indice.
+     */
+    private fun staleTextWithReason(reason: RemovalAction.Stale.Reason): String {
+        val base = staleText(reason)
+        if (reason != RemovalAction.Stale.Reason.Unreadable) return base
+        val why = container.m3uSourceService.lastRecheckProblem ?: return base
+        return "$base ($why)"
     }
 
     private fun staleText(reason: RemovalAction.Stale.Reason): String = when (reason) {

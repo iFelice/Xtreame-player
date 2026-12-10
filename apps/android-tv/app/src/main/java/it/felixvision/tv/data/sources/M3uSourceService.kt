@@ -255,6 +255,15 @@ class M3uSourceService(
     @Volatile
     private var lastResolvedAtMillis: Long = 0L
 
+    /**
+     * Motivo dell'ultima rilettura dell'indice **non riuscita** (`null` se è
+     * andata bene). Serve a dire all'utente *cosa* è successo quando una conferma
+     * viene rifiutata: rete, risposta incompleta, contenuto, indice troppo grande.
+     */
+    @Volatile
+    var lastRecheckProblem: String? = null
+        private set
+
     /** Serializza le risoluzioni dell'indice: una alla volta, mai sovrapposte. */
     private val prepareMutex = Mutex()
 
@@ -816,12 +825,16 @@ class M3uSourceService(
      * non deve tenere fermo il catalogo (né il catalogo la conferma).
      */
     private suspend fun recheckIndex(entries: List<String>): Recheck {
-        if (entries.isEmpty()) return Recheck.Unreadable
+        if (entries.isEmpty()) {
+            lastRecheckProblem = "nessun indirizzo configurato per l'indice"
+            return Recheck.Unreadable
+        }
         val current = LinkedHashSet<String>()
         // Il risultato vale come "quello che l'indice contiene" solo se **tutte**
         // le voci hanno dato una risposta certa: una voce muta renderebbe
         // "sparita" ogni sua lista.
         var allCertain = true
+        var problem: String? = null
         for (entry in entries) {
             val outcome = when (val fetched = client.fetchText(entry)) {
                 is M3uTextResult.Success -> {
@@ -837,28 +850,41 @@ class M3uSourceService(
                                 // non si toglie niente.
                                 index.warning != null -> {
                                     current += index.urls
+                                    problem = problem ?: index.warning.message
                                     false
                                 }
                                 // Indice completo; se è troncato per numero di
                                 // righe `complete` è falso: stessa cautela.
                                 else -> {
                                     current += index.urls
+                                    if (!index.complete) {
+                                        problem = problem ?: M3uIndexFailure.TRUNCATED.message
+                                    }
                                     index.complete
                                 }
                             }
                             is M3uIndexResult.Failure -> {
                                 // Un indice leggibile e **certamente** vuoto è una
                                 // risposta: non aggiunge niente e vale come certa.
+                                if (!index.reason.isDeliberatelyEmpty) {
+                                    problem = problem ?: index.reason.message
+                                }
                                 index.reason.isDeliberatelyEmpty
                             }
                         }
                     }
                 }
                 // Rete giù per quella voce: non si sa cosa contiene.
-                is M3uTextResult.Failure -> false
+                is M3uTextResult.Failure -> {
+                    problem = problem ?: fetched.error.message
+                    false
+                }
             }
             if (!outcome) allCertain = false
         }
+        // Il motivo per cui la rilettura non vale: senza, un rifiuto è un "no"
+        // senza spiegazione (rete? contenuto? indice troppo grande?).
+        lastRecheckProblem = if (allCertain) null else problem
         return if (allCertain) Recheck.Read(current) else Recheck.Unreadable
     }
 

@@ -1,13 +1,19 @@
 package it.felixvision.tv.ui.settings
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -198,6 +204,44 @@ class M3uRemovalPanelScreenTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertEquals("il riprova rilegge l'indice", 1, retried)
+    }
+
+    @Test
+    fun `il focus resta sul riquadro quando arriva un esito`() {
+        // Dopo "Riprova" (o una conferma rifiutata) il riquadro cambia testo: il
+        // focus non deve saltare via. Un pulsante che sparisce mentre è a fuoco
+        // lo lascia al primo elemento del menu, e da lì non si raggiunge più il
+        // riquadro senza riattraversare la pagina.
+        var notice by mutableStateOf<String?>(M3uRemovalPanel.UNREADABLE)
+        rule.setContent {
+            FvpTheme {
+                M3uListsPage(
+                    sources = listOf(m3uSource),
+                    listsVisible = true,
+                    scale = scale,
+                    removalRow = row(),
+                    removalNotice = notice,
+                    onConfirmRemoval = {},
+                    onDismissRemoval = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("settings_m3u_removal_retry").requestFocus()
+        rule.waitForIdle()
+        rule.onNodeWithTag("settings_m3u_removal_retry").assertIsFocused()
+
+        // L'esito del "riprova" toglie il pulsante (non c'è più un motivo per
+        // riprovare): il focus deve restare **dentro il riquadro**, non uscire.
+        notice = M3uRemovalPanel.REVERIFIED
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("settings_m3u_removal_retry").assertDoesNotExist()
+        val focused = rule.onAllNodes(isFocused())
+        assertTrue("qualcosa ha ancora il focus", focused.fetchSemanticsNodes().isNotEmpty())
+        // E deve essere un comando del riquadro, non la voce del menu.
+        rule.onNodeWithTag("settings_m3u_removal_confirm").assertIsFocused()
     }
 
     @Test

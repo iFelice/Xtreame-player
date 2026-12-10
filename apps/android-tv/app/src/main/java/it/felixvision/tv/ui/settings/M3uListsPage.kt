@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
@@ -352,6 +353,21 @@ private fun M3uRemovalCard(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Il riquadro cambia forma quando arriva un esito: "Riprova" sparisce e il
+    // testo si allunga. Se il focus era su quel pulsante, senza una richiesta
+    // esplicita se ne va al primo elemento a fuoco della schermata (la voce del
+    // menu Impostazioni) e il telecomando non è più sul riquadro.
+    val confirmFocus = remember { FocusRequester() }
+    var hadCardFocus by remember { mutableStateOf(false) }
+    val showRetry = notice == M3uRemovalPanel.UNREADABLE
+    LaunchedEffect(showRetry) {
+        if (!showRetry && hadCardFocus) {
+            withFrameNanos { }
+            runCatching { confirmFocus.requestFocus() }
+            hadCardFocus = false
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -440,18 +456,23 @@ private fun M3uRemovalCard(
                 onClick = onConfirm,
                 scale = scale,
                 enabled = !row.unverified,
-                modifier = Modifier.testTag("settings_m3u_removal_confirm"),
+                modifier = Modifier
+                    .focusRequester(confirmFocus)
+                    .onFocusChanged { if (it.isFocused) hadCardFocus = true }
+                    .testTag("settings_m3u_removal_confirm"),
             )
             // Una conferma rifiutata perché l'indice non si è potuto rileggere
             // non deve lasciare solo "annulla": si riprova senza rifare tutto
             // l'aggiornamento del catalogo.
-            if (notice == M3uRemovalPanel.UNREADABLE) {
+            if (showRetry) {
                 FvpPrimaryButton(
                     text = M3uRemovalPanel.RETRY_LABEL,
                     onClick = onRetry,
                     scale = scale,
                     enabled = !row.unverified,
-                    modifier = Modifier.testTag("settings_m3u_removal_retry"),
+                    modifier = Modifier
+                        .onFocusChanged { if (it.isFocused) hadCardFocus = true }
+                        .testTag("settings_m3u_removal_retry"),
                 )
             }
             FvpSecondaryButton(
@@ -459,7 +480,9 @@ private fun M3uRemovalCard(
                 else M3uRemovalPanel.DISMISS_LABEL,
                 onClick = onDismiss,
                 scale = scale,
-                modifier = Modifier.testTag("settings_m3u_removal_dismiss"),
+                modifier = Modifier
+                    .onFocusChanged { if (it.isFocused) hadCardFocus = true }
+                    .testTag("settings_m3u_removal_dismiss"),
             )
         }
     }
