@@ -710,7 +710,7 @@ class M3uSourceService(
         registry.markConfirmedRemoved(merged)
         withContext(io) { store.save(M3uRemovalRules.Pending()) }
         _pendingRemoval.value = null
-        RemovalAction.Applied(pending.removed.size)
+        return RemovalAction.Applied(pending.removed.size)
     }
 
     /**
