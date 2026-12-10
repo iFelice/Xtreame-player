@@ -135,9 +135,19 @@ fun ArchiveBrowser(
     fun requestRowFocus(target: String?) {
         focusTarget = target
         scope.launch {
+            val entry = target?.let { url -> entries.firstOrNull { it.url == url } }
+                ?: entries.firstOrNull()
+            if (entry != null) {
+                listState.scrollToItem(entries.indexOf(entry))
+                repeat(3) {
+                    withFrameNanos { }
+                    val requester = rowFocusRequesters[entry.url] ?: return@repeat
+                    val focused = runCatching { requester.requestFocus() }.getOrDefault(false)
+                    if (focused) return@launch
+                }
+            }
             withFrameNanos { }
-            val requester = target?.let { rowFocusRequesters[it] } ?: rowFocusRequesters.values.firstOrNull()
-            runCatching { requester?.requestFocus() }
+            runCatching { rootFocus.requestFocus() }
         }
     }
 
@@ -334,11 +344,11 @@ fun ArchiveBrowser(
                 slideshowSeconds = slideshowSeconds,
                 scale = scale,
                 onSlideshowSecondsChange = onSlideshowSecondsChange,
-                onBack = { lastIndex ->
-                    val viewed = photos.getOrNull(lastIndex)
-                    viewerPhotos = null
-                    // Il focus torna sulla foto appena vista.
-                    if (viewed != null) requestRowFocus(viewed.url)
+                onBack = { viewerPhotos = null },
+                onFocusReturn = { viewed ->
+                    // Il focus torna sulla foto appena vista, anche se l'elenco
+                    // deve prima riposizionarsi sulla riga corretta.
+                    requestRowFocus(viewed.url)
                 },
             )
         }

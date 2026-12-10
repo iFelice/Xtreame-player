@@ -1,10 +1,15 @@
 package it.felixvision.tv.ui.archive
 
-import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,18 +29,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.tv.material3.Text
 import it.felixvision.tv.data.archive.ArchiveCredentials
 import it.felixvision.tv.data.archive.ArchiveEntry
@@ -52,6 +67,30 @@ const val ARCHIVE_VIEWER_MESSAGE_TAG = "archive_photo_message"
 const val ARCHIVE_VIEWER_IMAGE_TAG = "archive_photo_image"
 const val ARCHIVE_VIEWER_SLIDESHOW_TAG = "archive_photo_slideshow"
 const val ARCHIVE_VIEWER_INTERVAL_TAG = "archive_photo_interval"
+const val ARCHIVE_VIEWER_TRANSFORM_TAG = "archive_photo_transform"
+
+/** Asset caricata e URL della foto a cui appartiene. */
+private data class LoadedArchivePhoto(val url: String, val asset: ArchivePhotoAsset)
+
+private enum class ArchivePhotoAction { ZOOM_IN, ZOOM_OUT, ROTATE_CLOCKWISE, ROTATE_COUNTERCLOCKWISE }
+
+private fun archivePhotoActionForKeyCode(keyCode: Int): ArchivePhotoAction? = when (keyCode) {
+    AndroidKeyEvent.KEYCODE_PROG_RED,
+    AndroidKeyEvent.KEYCODE_ZOOM_IN,
+    AndroidKeyEvent.KEYCODE_PLUS -> ArchivePhotoAction.ZOOM_IN
+
+    AndroidKeyEvent.KEYCODE_PROG_GREEN,
+    AndroidKeyEvent.KEYCODE_ZOOM_OUT,
+    AndroidKeyEvent.KEYCODE_MINUS -> ArchivePhotoAction.ZOOM_OUT
+
+    AndroidKeyEvent.KEYCODE_PROG_BLUE,
+    AndroidKeyEvent.KEYCODE_R -> ArchivePhotoAction.ROTATE_CLOCKWISE
+
+    AndroidKeyEvent.KEYCODE_PROG_YELLOW,
+    AndroidKeyEvent.KEYCODE_Q -> ArchivePhotoAction.ROTATE_COUNTERCLOCKWISE
+
+    else -> null
+}
 
 /** Avviso non bloccante quando una foto non si decodifica. */
 const val ARCHIVE_PHOTO_ERROR_MESSAGE = "Questa foto non si apre: passo alla successiva"
@@ -65,12 +104,14 @@ const val ARCHIVE_PHOTO_ERROR_MILLIS = 1_200L
  * precaricamento della successiva e della precedente.
  *
  * Tasti:
- * - **destra / sinistra**: foto avanti e indietro nella cartella (ai bordi si
- *   ferma, non gira in tondo) e la presentazione si ferma;
- * - **su / giù**: intervallo della presentazione fra 3, 5, 10 e 30 secondi;
- * - **OK**: avvia o ferma la presentazione automatica; a fine cartella la
- *   presentazione si ferma;
- * - **Indietro**: torna all'elenco con il focus sulla foto appena vista.
+ * - **destra / sinistra**: cambiano foto; con zoom attivo spostano l'immagine;
+ * - **su / giù**: cambiano l'intervallo; con zoom attivo spostano l'immagine;
+ * - **OK**: avvia o ferma la presentazione, oppure ripristina l'immagine
+ *   trasformata; a fine cartella la presentazione si ferma;
+ * - **rosso / verde** (o **+ / −**): zoom avanti e indietro;
+ * - **blu / giallo** (o **R / Q**): rotazione di 90 gradi;
+ * - **doppio tocco / pinch**: zoom e rotazione su schermi touch;
+ * - **Indietro**: torna all'elenco e ripristina il focus sulla foto appena vista.
  *
  * Lo stato della presentazione ([SlideshowState]) e i passi ([SlideshowStep],
  * [PhotoStep]) sono puri: nei test il tempo si simula con `mainClock`.
@@ -95,18 +136,59 @@ fun ArchivePhotoViewer(
     var slideshow by remember(slideshowSeconds) {
         mutableStateOf(SlideshowState(running = false, intervalSeconds = slideshowSeconds))
     }
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var loadedPhoto by remember { mutableStateOf<LoadedArchivePhoto?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var reloadTick by remember { mutableIntStateOf(0) }
 
     val current = photos.getOrNull(index)
+    val activeAsset = loadedPhoto?.takeIf { it.url == current?.url }?.asset
+    var imageTransform by remember(current?.url) { mutableStateOf(ArchivePhotoTransform()) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val latestCurrentUrl by rememberUpdatedState(current?.url)
     val latestOnFocusReturn by rememberUpdatedState(onFocusReturn)
     val latestOnBack by rememberUpdatedState(onBack)
     val rootFocus = remember { FocusRequester() }
+    val panStepPx = with(LocalDensity.current) { scale.dp(72f).toPx() }
 
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { rootFocus.requestFocus() }
+    fun updateTransform(
+        zoomFactor: Float = 1f,
+        pan: Offset = Offset.Zero,
+        rotationDelta: Float = 0f,
+    ) {
+        val previous = imageTransform
+        val rotated = previous.zoomBy(zoomFactor).rotateBy(rotationDelta)
+        val limits = rotated.panLimits(
+            viewportWidth = viewportSize.width.toFloat(),
+            viewportHeight = viewportSize.height.toFloat(),
+            imageWidth = activeAsset?.width ?: 0,
+            imageHeight = activeAsset?.height ?: 0,
+        )
+        val updated = rotated.panBy(pan, limits)
+        if (updated != previous) {
+            imageTransform = updated
+            slideshow = slideshow.stopped()
+        }
+    }
+
+    val transformableState = rememberTransformableState { zoomChange, panChange, rotationChange ->
+        updateTransform(zoomChange, panChange, rotationChange)
+    }
+    val doubleTapAction: () -> Unit = {
+        val currentTransform = imageTransform
+        if (currentTransform.isZoomed) {
+            updateTransform(zoomFactor = 1f / currentTransform.zoom)
+        } else {
+            updateTransform(zoomFactor = 2f)
+        }
+    }
+    val latestDoubleTapAction by rememberUpdatedState(doubleTapAction)
+
+    LaunchedEffect(rootFocus) {
+        repeat(3) {
+            withFrameNanos { }
+            val focused = runCatching { rootFocus.requestFocus() }.getOrDefault(false)
+            if (focused) return@LaunchedEffect
+        }
     }
 
     // Uscita: la memoria delle foto caricate torna libera subito.
@@ -117,21 +199,26 @@ fun ArchivePhotoViewer(
     /** Ferma la presentazione e torna all'elenco, ricordando la foto vista. */
     fun leave() {
         slideshow = if (slideshow.running) slideshow.stopped() else slideshow
-        current?.let { latestOnFocusReturn(it) }
         latestOnBack(index)
+        current?.let { latestOnFocusReturn(it) }
     }
 
     // Caricamento della foto corrente, con il precaricamento delle vicine.
+    // L'asset è associato al suo URL: quando cambia l'indice non si disegna
+    // quello precedente sotto il nome della foto nuova, né si applica un
+    // risultato arrivato da una richiesta ormai superata.
     LaunchedEffect(current?.url, reloadTick) {
         val entry = current ?: return@LaunchedEffect
-        val loaded = loader.load(entry, credentials)
-        bitmap = loaded
+        val loaded = loader.loadAsset(entry, credentials)
+        if (latestCurrentUrl != entry.url) return@LaunchedEffect
+        loadedPhoto = loaded?.let { LoadedArchivePhoto(entry.url, it) }
         if (loaded == null) {
             // Errore di decodifica: avviso non bloccante e si passa alla
-            // successiva, senza crash.
+            // successiva, senza bloccare il visualizzatore.
             message = ARCHIVE_PHOTO_ERROR_MESSAGE
             val next = SlideshowStep.next(index, photos.size)
             delay(ARCHIVE_PHOTO_ERROR_MILLIS)
+            if (latestCurrentUrl != entry.url) return@LaunchedEffect
             message = null
             if (next == null) {
                 slideshow = slideshow.stopped()
@@ -140,6 +227,7 @@ fun ArchivePhotoViewer(
             }
             return@LaunchedEffect
         }
+        message = null
         val neighbours = listOfNotNull(
             photos.getOrNull(index + 1),
             photos.getOrNull(index - 1),
@@ -192,30 +280,66 @@ fun ArchivePhotoViewer(
                         else -> false
                     }
                 }
+
+                val native = event.nativeKeyEvent
+                val photoAction = archivePhotoActionForKeyCode(native.keyCode)
+                if (photoAction != null) {
+                    if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                        when (photoAction) {
+                            ArchivePhotoAction.ZOOM_IN -> updateTransform(zoomFactor = 1.25f)
+                            ArchivePhotoAction.ZOOM_OUT -> updateTransform(zoomFactor = 0.8f)
+                            ArchivePhotoAction.ROTATE_CLOCKWISE -> updateTransform(rotationDelta = 90f)
+                            ArchivePhotoAction.ROTATE_COUNTERCLOCKWISE -> updateTransform(rotationDelta = -90f)
+                        }
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.DirectionRight -> {
-                        slideshow = slideshow.stopped()
-                        val target = PhotoStep.next(index, photos.size)
-                        if (target != index) index = target
+                        if (imageTransform.isZoomed) {
+                            updateTransform(pan = Offset(-panStepPx, 0f))
+                        } else {
+                            slideshow = slideshow.stopped()
+                            val target = PhotoStep.next(index, photos.size)
+                            if (target != index) index = target
+                        }
                         true
                     }
                     Key.DirectionLeft -> {
-                        slideshow = slideshow.stopped()
-                        val target = PhotoStep.previous(index, photos.size)
-                        if (target != index) index = target
+                        if (imageTransform.isZoomed) {
+                            updateTransform(pan = Offset(panStepPx, 0f))
+                        } else {
+                            slideshow = slideshow.stopped()
+                            val target = PhotoStep.previous(index, photos.size)
+                            if (target != index) index = target
+                        }
                         true
                     }
                     Key.DirectionUp -> {
-                        changeInterval(1)
+                        if (imageTransform.isZoomed) {
+                            updateTransform(pan = Offset(0f, panStepPx))
+                        } else {
+                            changeInterval(1)
+                        }
                         true
                     }
                     Key.DirectionDown -> {
-                        changeInterval(-1)
+                        if (imageTransform.isZoomed) {
+                            updateTransform(pan = Offset(0f, -panStepPx))
+                        } else {
+                            changeInterval(-1)
+                        }
                         true
                     }
                     Key.DirectionCenter, Key.Enter -> {
-                        slideshow = slideshow.toggle()
+                        if (imageTransform.isTransformed) {
+                            imageTransform = imageTransform.reset()
+                            slideshow = slideshow.stopped()
+                        } else {
+                            slideshow = slideshow.toggle()
+                        }
                         true
                     }
                     else -> false
@@ -223,15 +347,41 @@ fun ArchivePhotoViewer(
             }
             .testTag(ARCHIVE_VIEWER_TAG),
     ) {
-        bitmap?.let { image ->
-            Image(
-                bitmap = image.asImageBitmap(),
-                contentDescription = current?.name.orEmpty(),
-                contentScale = ContentScale.Fit,
+        activeAsset?.let { asset ->
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
+                    .onSizeChanged { viewportSize = it }
+                    .pointerInput(current?.url) {
+                        detectTapGestures(onDoubleTap = { latestDoubleTapAction() })
+                    }
+                    .transformable(state = transformableState)
+                    .graphicsLayer {
+                        scaleX = imageTransform.zoom
+                        scaleY = imageTransform.zoom
+                        rotationZ = imageTransform.rotationDegrees
+                        translationX = imageTransform.translationX
+                        translationY = imageTransform.translationY
+                    }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = current?.name.orEmpty()
+                    }
                     .testTag(ARCHIVE_VIEWER_IMAGE_TAG),
-            )
+            ) {
+                when (asset) {
+                    is ArchivePhotoAsset.Still -> Image(
+                        bitmap = asset.bitmap.asImageBitmap(),
+                        contentDescription = current?.name.orEmpty(),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    is ArchivePhotoAsset.Animated -> AnimatedArchivePhoto(
+                        asset = asset,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
 
         Column(
@@ -280,6 +430,20 @@ fun ArchivePhotoViewer(
                 fontSize = scale.sp(13f),
                 modifier = Modifier.testTag(ARCHIVE_VIEWER_INTERVAL_TAG),
             )
+            Text(
+                text = archivePhotoTransformLabel(imageTransform),
+                color = FvpColors.TextPrimary,
+                fontSize = scale.sp(13f),
+                modifier = Modifier.testTag(ARCHIVE_VIEWER_TRANSFORM_TAG),
+            )
+            Text(
+                text = "Frecce ${if (imageTransform.isZoomed) "spostano" else "navigano"} · " +
+                    "Zoom +/- rosso/verde · Ruota Q/R giallo/blu · OK ${
+                        if (imageTransform.isTransformed) "ripristina" else "presentazione"
+                    }",
+                color = FvpColors.TextSecondary,
+                fontSize = scale.sp(12f),
+            )
         }
 
         message?.let { text ->
@@ -300,6 +464,41 @@ fun ArchivePhotoViewer(
         }
     }
 
+}
+
+/** Disegna la GIF corrente mantenendo il rapporto d'aspetto e il ciclo dei frame. */
+@Suppress("DEPRECATION")
+@Composable
+private fun AnimatedArchivePhoto(
+    asset: ArchivePhotoAsset.Animated,
+    modifier: Modifier = Modifier,
+) {
+    var frameTimeMillis by remember(asset.movie) { mutableIntStateOf(0) }
+    LaunchedEffect(asset.movie, asset.durationMillis) {
+        val startedAt = SystemClock.uptimeMillis()
+        while (true) {
+            frameTimeMillis = (
+                (SystemClock.uptimeMillis() - startedAt) % asset.durationMillis.toLong()
+                ).toInt()
+            delay(33L)
+        }
+    }
+
+    Canvas(modifier) {
+        if (asset.width <= 0 || asset.height <= 0) return@Canvas
+        val imageWidth = asset.width.toFloat()
+        val imageHeight = asset.height.toFloat()
+        val fitScale = minOf(size.width / imageWidth, size.height / imageHeight)
+        val left = (size.width - imageWidth * fitScale) / 2f
+        val top = (size.height - imageHeight * fitScale) / 2f
+        val canvas = drawContext.canvas.nativeCanvas
+        val saveCount = canvas.save()
+        canvas.translate(left, top)
+        canvas.scale(fitScale, fitScale)
+        asset.movie.setTime(frameTimeMillis)
+        asset.movie.draw(canvas, 0f, 0f)
+        canvas.restoreToCount(saveCount)
+    }
 }
 
 /** Testo dello stato della presentazione. */

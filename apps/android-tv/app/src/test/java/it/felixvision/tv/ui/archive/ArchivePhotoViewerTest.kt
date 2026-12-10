@@ -1,10 +1,12 @@
 package it.felixvision.tv.ui.archive
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -19,6 +21,7 @@ import it.felixvision.tv.data.archive.DavReader
 import it.felixvision.tv.data.archive.DavResult
 import it.felixvision.tv.ui.components.UiScale
 import it.felixvision.tv.ui.theme.FvpTheme
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -31,10 +34,9 @@ import org.robolectric.annotation.Config
  * ([androidx.compose.ui.test.junit4.ComposeTestRule.mainClock]) e Indietro che
  * torna all'elenco ricordando la foto vista.
  *
- * Le foto non si scaricano: il caricatore le riceve dal [FakeDav], che risponde
- * sempre "non trovato". La presentazione e i passaggi si provano lo stesso,
- * perché il passo avviene anche quando una foto non si apre (avviso non
- * bloccante e si prosegue).
+ * La maggior parte dei test usa un [FakeDav] che risponde "non trovato" per
+ * verificare l'avviso e la navigazione; il test di pressione rapida usa invece
+ * immagini PNG valide per esercitare caricamento e cache.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w1920dp-h1080dp-land-television-mdpi")
@@ -53,7 +55,9 @@ class ArchivePhotoViewerTest {
         ArchiveEntry(name = "03.jpg", url = "$root/03.jpg", kind = ArchiveKind.PHOTO),
     )
 
-    private class FakeDav : DavReader {
+    private class FakeDav(
+        private val imageResult: ArchiveFileResult = ArchiveFileResult.Failure(ArchiveError.NOT_FOUND),
+    ) : DavReader {
         override suspend fun list(folderUrl: String, credentials: ArchiveCredentials): DavResult =
             DavResult.Success(emptyList())
 
@@ -64,11 +68,11 @@ class ArchivePhotoViewerTest {
             url: String,
             credentials: ArchiveCredentials,
             rangeStart: Long?,
-        ): ArchiveFileResult = ArchiveFileResult.Failure(ArchiveError.NOT_FOUND)
+        ): ArchiveFileResult = imageResult
     }
 
-    private fun loader() = ArchivePhotoLoader(
-        dav = FakeDav(),
+    private fun loader(dav: DavReader = FakeDav()) = ArchivePhotoLoader(
+        dav = dav,
         targetWidthPx = 1920,
         targetHeightPx = 1080,
     )
@@ -125,6 +129,80 @@ class ArchivePhotoViewerTest {
         rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.DirectionLeft) }
         rule.waitForIdle()
         rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertTextEquals("1/3")
+    }
+
+    @Test
+    fun `frecce destra ripetute con immagini caricate mantengono stabile il visualizzatore`() {
+        val manyPhotos = (1..12).map { number ->
+            ArchiveEntry(
+                name = "$number.png",
+                url = "$root/$number.png",
+                kind = ArchiveKind.PHOTO,
+            )
+        }
+        val imageLoader = loader(FakeDav(ArchiveFileResult.Success(pngBytes())))
+        rule.setContent {
+            FvpTheme {
+                ArchivePhotoViewer(
+                    photos = manyPhotos,
+                    startIndex = 0,
+                    credentials = ArchiveCredentials("demo", "demo-password"),
+                    loader = imageLoader,
+                    slideshowSeconds = 5,
+                    scale = scale,
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithTag(ARCHIVE_VIEWER_IMAGE_TAG).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        repeat(10) {
+            rule.onNodeWithTag(ARCHIVE_VIEWER_TAG)
+                .performKeyInput { pressKey(Key.DirectionRight) }
+        }
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithTag(ARCHIVE_VIEWER_IMAGE_TAG).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertTextEquals("11/12")
+        rule.onNodeWithTag(ARCHIVE_VIEWER_IMAGE_TAG).assertIsDisplayed()
+    }
+
+    @Test
+    fun `zoom rotazione e frecce funzionano sulla foto ingrandita`() {
+        rule.setContent {
+            FvpTheme {
+                ArchivePhotoViewer(
+                    photos = photos,
+                    startIndex = 0,
+                    credentials = ArchiveCredentials("demo", "demo-password"),
+                    loader = loader(FakeDav(ArchiveFileResult.Success(pngBytes()))),
+                    slideshowSeconds = 5,
+                    scale = scale,
+                )
+            }
+        }
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithTag(ARCHIVE_VIEWER_IMAGE_TAG).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.Plus) }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TRANSFORM_TAG).assertTextEquals("Zoom 125% · 0°")
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.R) }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TRANSFORM_TAG).assertTextEquals("Zoom 125% · 90°")
+
+        // Con zoom attivo, la freccia sposta la foto invece di passare alla prossima.
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.DirectionRight) }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertTextEquals("1/3")
+
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TRANSFORM_TAG).assertTextEquals("Zoom 100% · 0°")
     }
 
     @Test
@@ -211,5 +289,14 @@ class ArchivePhotoViewerTest {
         rule.waitForIdle()
 
         assertEquals(1, backIndex)
+    }
+
+    private fun pngBytes(): ByteArray {
+        val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        return ByteArrayOutputStream().use { output ->
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+            bitmap.recycle()
+            output.toByteArray()
+        }
     }
 }

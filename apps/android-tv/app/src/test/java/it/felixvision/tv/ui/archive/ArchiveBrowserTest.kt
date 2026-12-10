@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -120,6 +121,38 @@ class ArchiveBrowserTest {
         rule.onNodeWithTag(archiveRowTag("Film")).assertIsDisplayed()
         rule.onNodeWithTag(archiveRowTag("clip 1.mp4")).assertIsDisplayed()
         assertEquals(listOf(root), dav.listings)
+    }
+
+    @Test
+    fun `entrando nel visualizzatore il focus entra e torna alla foto aperta`() {
+        val photo = ArchiveEntry(
+            name = "paesaggio.jpg",
+            url = "$root/paesaggio.jpg",
+            kind = ArchiveKind.PHOTO,
+        )
+        rule.setContent {
+            FvpTheme {
+                ArchiveBrowser(
+                    archive = archive(),
+                    credentials = credentials,
+                    archives = listOf(archive()),
+                    dav = FakeDav(mapOf(root to listOf(photo))),
+                    slideshowSeconds = 5,
+                    scale = scale,
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        val photoRow = rule.onNodeWithTag(archiveRowTag(photo.name))
+        photoRow.requestFocus()
+        photoRow.performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).assertIsFocused()
+
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.Back) }
+        rule.waitForIdle()
+        photoRow.assertIsFocused()
     }
 
     @Test

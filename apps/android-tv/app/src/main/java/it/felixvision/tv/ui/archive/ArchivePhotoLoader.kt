@@ -2,28 +2,38 @@ package it.felixvision.tv.ui.archive
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Movie
 import it.felixvision.tv.data.archive.ArchiveCredentials
 import it.felixvision.tv.data.archive.ArchiveEntry
 import it.felixvision.tv.data.archive.ArchiveFileResult
+import it.felixvision.tv.data.archive.ArchiveFiles
 import it.felixvision.tv.data.archive.DavReader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.sqrt
 
 /**
- * Carica e decodifica le foto dell'archivio con le **API native di Android**
- * ([BitmapFactory]): nessuna libreria di immagini e mai un caricamento a piena
- * risoluzione.
+ * Carica le immagini statiche con le **API native di Android** ([BitmapFactory])
+ * e usa [Movie] per le GIF animate: nessuna libreria di immagini aggiuntiva.
  *
- * La decodifica avviene in due passi: prima si leggono solo le dimensioni
- * (`inJustDecodeBounds`), poi si calcola il fattore [inSampleSize] che porta
- * l'immagine entro la dimensione dello schermo e solo a quel punto si
- * decodifica. Una foto da 6000×4000 occupa così circa un quarto della memoria
- * che occuperebbe a piena risoluzione.
+ * La decodifica legge prima le dimensioni e poi sceglie un campionamento che
+ * considera il lato dominante dell'immagine: una panoramica o una foto
+ * verticale viene ridotta anche quando l'altro lato è più piccolo dello
+ * schermo.
  *
- * Il caricatore tiene in memoria solo tre foto — quella corrente e le due
- * vicine, per il precaricamento — e ricicla le altre: la memoria torna libera
- * appena si cambia foto.
+ * Il caricatore mantiene al massimo tre foto (corrente e vicine). Quando una
+ * bitmap esce dalla cache ne viene eliminato il riferimento, ma non viene
+ * chiamato `recycle()`: Compose può ancora averla in uso per disegnare il frame
+ * corrente. Sarà il garbage collector a liberarla quando non esistono più
+ * riferimenti. Le richieste vengono serializzate per limitare la memoria
+ * temporanea durante la navigazione rapida.
  */
 class ArchivePhotoLoader(
     private val dav: DavReader,
@@ -32,64 +42,145 @@ class ArchivePhotoLoader(
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
-    private data class Loaded(val key: String, val bitmap: Bitmap)
+    private data class Loaded(val key: String, val asset: ArchivePhotoAsset)
 
-    /** Al massimo tre foto: corrente, precedente, successiva. */
+    private val cacheLock = Any()
     private val cache = ArrayDeque<Loaded>()
+    /** Evita richieste simultanee quando le frecce arrivano in rapida sequenza. */
+    private val loadMutex = Mutex()
+    /** Invalida le richieste avviate prima della chiusura del visualizzatore. */
+    private var cacheGeneration = 0L
 
     /**
      * Carica la foto [entry] decodificata per uno schermo di
      * [targetWidthPx]×[targetHeightPx]. Restituisce `null` quando il file non è
-     * scaricabile o non è un'immagine leggibile: il visualizzatore mostra un
-     * avviso non bloccante e passa alla successiva, senza crash.
+     * scaricabile o non è un'immagine leggibile.
      */
     suspend fun load(entry: ArchiveEntry, credentials: ArchiveCredentials): Bitmap? =
-        withContext(io) {
-            cached(entry.url)?.let { return@withContext it }
-            val downloaded = when (val result = dav.download(entry.url, credentials)) {
-                is ArchiveFileResult.Success -> result.bytes
-                is ArchiveFileResult.Failure -> return@withContext null
+        loadAsset(entry, credentials)?.previewBitmap
+
+    /** Carica l'immagine preservando l'animazione GIF quando presente. */
+    suspend fun loadAsset(entry: ArchiveEntry, credentials: ArchiveCredentials): ArchivePhotoAsset? {
+        val generation = currentGeneration()
+        return withContext(io) {
+            loadMutex.withLock {
+                cached(entry.url)?.let { return@withLock it }
+
+                val downloaded = when (val result = dav.download(entry.url, credentials)) {
+                    is ArchiveFileResult.Success -> result.bytes
+                    is ArchiveFileResult.Failure -> return@withLock null
+                }
+                currentCoroutineContext().ensureActive()
+
+                val asset = try {
+                    decodeAsset(entry, downloaded)
+                } catch (_: Exception) {
+                    null
+                } ?: return@withLock null
+
+                // La decodifica è sincrona: una freccia premuta nel frattempo può
+                // aver cancellato questa richiesta. Non aggiungere asset obsoleti
+                // alla cache in quel caso.
+                currentCoroutineContext().ensureActive()
+                remember(Loaded(entry.url, asset), generation)
+                asset
             }
-            val bitmap = runCatching { decodeDownscaled(downloaded) }.getOrNull()
-                ?: return@withContext null
-            remember(Loaded(entry.url, bitmap))
-            bitmap
         }
+    }
 
     /**
-     * Precarica le foto vicine: chiamata per la successiva e per la precedente
-     * non appena la corrente è a schermo. Gli errori si ignorano: il
-     * precaricamento non deve mai disturbare quello che si sta guardando.
+     * Precarica le foto vicine. Gli errori di una foto non disturbano quella
+     * corrente, ma la cancellazione del visualizzatore deve propagarsi: in
+     * particolare non va inghiottita da `runCatching`.
      */
     suspend fun preload(entries: List<ArchiveEntry>, credentials: ArchiveCredentials) {
-        entries.forEach { entry ->
-            runCatching { load(entry, credentials) }
+        for (entry in entries) {
+            try {
+                load(entry, credentials)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Il precaricamento è best-effort; il caricamento corrente
+                // mostrerà il proprio messaggio se non riesce.
+            }
         }
     }
 
-    /** Libera la memoria di tutte le foto caricate (uscita dal visualizzatore). */
+    /**
+     * Rilascia la cache all'uscita dal visualizzatore. Le richieste più vecchie
+     * non potranno ripopolarla quando terminano; le bitmap non vengono riciclate
+     * mentre una Image di Compose potrebbe ancora disegnarle.
+     */
     fun release() {
-        cache.forEach { loaded -> if (!loaded.bitmap.isRecycled) loaded.bitmap.recycle() }
-        cache.clear()
-    }
-
-    /** Ricorda [loaded] e libera quella che esce dalle tre più recenti. */
-    private fun remember(loaded: Loaded) {
-        cache.removeAll { it.key == loaded.key }
-        cache.addLast(loaded)
-        while (cache.size > MAX_CACHED) {
-            val removed = cache.removeFirst()
-            if (!removed.bitmap.isRecycled) removed.bitmap.recycle()
+        synchronized(cacheLock) {
+            cacheGeneration++
+            cache.clear()
         }
     }
 
-    /** Bitmap in cache, se c'è e non è stata riciclata. */
-    fun cached(url: String): Bitmap? =
-        cache.firstOrNull { it.key == url }?.bitmap?.takeIf { !it.isRecycled }
+    private fun currentGeneration(): Long = synchronized(cacheLock) { cacheGeneration }
+
+    /** Ricorda [loaded] se la richiesta appartiene ancora alla sessione attiva. */
+    private fun remember(loaded: Loaded, generation: Long) {
+        synchronized(cacheLock) {
+            if (generation != cacheGeneration) return@synchronized
+            cache.removeAll { it.key == loaded.key }
+            cache.addLast(loaded)
+            while (cache.size > MAX_CACHED) {
+                // Eliminare il riferimento è sicuro anche se la UI conserva
+                // ancora l'asset; non chiamare Bitmap.recycle() qui.
+                cache.removeFirst()
+            }
+        }
+    }
+
+    /** Asset in cache, se presente; l'accesso aggiorna l'ordine LRU. */
+    private fun cached(url: String): ArchivePhotoAsset? = synchronized(cacheLock) {
+        val loaded = cache.firstOrNull { it.key == url } ?: return@synchronized null
+        cache.remove(loaded)
+        cache.addLast(loaded)
+        loaded.asset
+    }
+
+    @Suppress("DEPRECATION")
+    private fun decodeAsset(entry: ArchiveEntry, bytes: ByteArray): ArchivePhotoAsset? {
+        if (isGif(entry)) {
+            val movie = Movie.decodeByteArray(bytes, 0, bytes.size)
+            if (movie != null && movie.width() > 0 && movie.height() > 0) {
+                val width = movie.width()
+                val height = movie.height()
+                val sample = sampleSize(width, height)
+                val previewWidth = (width / sample).coerceAtLeast(1)
+                val previewHeight = (height / sample).coerceAtLeast(1)
+                val preview = Bitmap.createBitmap(previewWidth, previewHeight, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(preview)
+                canvas.scale(
+                    previewWidth.toFloat() / width,
+                    previewHeight.toFloat() / height,
+                )
+                movie.setTime(0)
+                movie.draw(canvas, 0f, 0f)
+                return ArchivePhotoAsset.Animated(
+                    movie = movie,
+                    previewBitmap = preview,
+                    width = width,
+                    height = height,
+                    durationMillis = movie.duration().coerceAtLeast(1),
+                )
+            }
+        }
+        return decodeDownscaled(bytes)?.let { ArchivePhotoAsset.Still(it) }
+    }
+
+    private fun isGif(entry: ArchiveEntry): Boolean =
+        ArchiveFiles.extensionOf(entry.name) == "gif" ||
+            entry.contentType?.substringBefore(';')?.trim()?.equals("image/gif", ignoreCase = true) == true
 
     /**
      * Decodifica ridimensionata: prima le dimensioni, poi il fattore di
-     * campionamento. Nessuna chiamata a piena risoluzione.
+     * campionamento. Il calcolo di [sampleSize] non richiede che entrambi i lati
+     * superino la misura dello schermo, condizione che lasciava enormi le
+     * immagini panoramiche e verticali.
      */
     fun decodeDownscaled(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -103,18 +194,27 @@ class ArchivePhotoLoader(
     }
 
     /**
-     * Fattore di campionamento (potenza di due) che porta l'immagine entro la
-     * dimensione dello schermo; 1 se è già abbastanza piccola.
+     * Fattore di campionamento basato sul lato dominante rispetto allo schermo.
+     * Si sceglie la potenza di due più vicina al rapporto di riduzione: così
+     * anche le panoramiche e le immagini verticali vengono ridotte senza
+     * lasciare bitmap molto più grandi del necessario.
      */
     fun sampleSize(width: Int, height: Int): Int {
-        val target = targetWidthPx.coerceAtLeast(1)
+        if (width <= 0 || height <= 0) return 1
+        val targetWidth = targetWidthPx.coerceAtLeast(1)
         val targetHeight = targetHeightPx.coerceAtLeast(1)
+        val dominantScale = maxOf(
+            width.toDouble() / targetWidth,
+            height.toDouble() / targetHeight,
+        )
         var sample = 1
-        var currentWidth = width
-        var currentHeight = height
-        while (currentWidth / 2 >= target && currentHeight / 2 >= targetHeight) {
-            currentWidth /= 2
-            currentHeight /= 2
+        while (sample <= Int.MAX_VALUE / 2 && sample * 2.0 <= dominantScale) {
+            sample *= 2
+        }
+        // InSampleSize lavora meglio con potenze di due. Se siamo già oltre
+        // metà del passo successivo, arrotondiamo in alto: un lieve upscaling è
+        // preferibile a tenere in cache bitmap quasi quattro volte più grandi.
+        if (sample <= Int.MAX_VALUE / 2 && dominantScale / sample >= sqrt(2.0)) {
             sample *= 2
         }
         return sample
