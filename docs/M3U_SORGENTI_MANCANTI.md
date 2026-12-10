@@ -610,6 +610,79 @@ catalogo», guardare in quest'ordine:
    Se questo non risponde, l'indirizzo dell'indice nella build non è raggiungibile
    dall'emulatore qualunque cosa faccia il Mac.
 
+### 6.11 La riga «Non raggiungibile» dopo un aggiornamento riuscito (build `99bd1744`)
+
+Riportato: indice con `l1`+`l3`, `l2` assente e proposta pendente. Dopo «Aggiorna
+catalogo» `l3` compare e `l1`/`l2` restano attive, la proposta resta visibile —
+ma il Log mostra ancora, **con l'ora della prima segnalazione**, «Indice delle
+liste: Non raggiungibile: Lista non raggiungibile (si usa la copia salvata)».
+Build su `http://127.0.0.1:8099` con `adb reverse`; il `nc` di toybox non ha
+dato output (non è una prova di rete).
+
+**Fatti (dal codice, e verificati con i test).**
+
+1. Se `l3` è comparsa, **la lettura dell'indice è riuscita**: `l3` può arrivare
+   solo da una risoluzione riuscita. L'indice *era* raggiungibile.
+2. Quella riga **non viene da una richiesta in corso**: il Log la tiene finché
+   `indexError` non è `null`, e `reconcile` **conserva `sinceMillis` della prima
+   comparsa** finché la riga resta (cambia solo il testo). «Stessa ora della
+   segnalazione» è quindi compatibile sia con un errore vero e ancora aperto, sia
+   con una riga vecchia mai cancellata: l'ora non discrimina.
+3. Prima di `d81bba0b` la riga **non veniva mai azzerata**: restava per sempre,
+   anche dopo letture riuscite. Quindi sulla build `99bd1744` (che ha già
+   l'azzeramento) la riga *può* essere di un errore vero e recente.
+4. **Difetto trovato scrivendo il test di regressione:** `prepare()` non era
+   serializzato. `CatalogViewModel` protegge il suo percorso con `loadMutex`, ma
+   il `prepareM3u` dell'`init` gira **fuori** da quel lock. Due risoluzioni
+   potevano quindi sovrapporsi (avvio + «Aggiorna catalogo» + controllo dei 5
+   minuti) e pubblicare lo stato nell'ordine in cui **finivano** le richieste: la
+   fallita, arrivando dopo, riscriveva l'errore addosso a un catalogo appena
+   aggiornato. Riprodotto nel test dedicato.
+5. **Secondo difetto:** il testo diceva «si usa la copia salvata» anche quando il
+   catalogo era appena stato letto. Falso, e fonte di confusione esattamente in
+   questo caso.
+
+**Ipotesi.**
+
+- **H-A: risoluzione sovrapposta** (fatto 4). Spiega tutto ciò che si vede: `l3`
+  presente (una risoluzione è riuscita) e riga d'errore presente (un'altra è
+  fallita dopo). **La più probabile.**
+- **H-B: controllo periodico fallito dopo l'aggiornamento riuscito** (5 minuti
+  dopo). Con il vecchio testo la riga diceva «copia salvata» pur essendo tutto
+  fresco. Possibile, ma richiede che siano passati ≈5 minuti.
+- **H-C: errore vero e ancora aperto** su una voce dell'indice diversa da quella
+  aggiornata (più voci in `FVP_M3U_URL`, una irraggiungibile): in quel caso la
+  riga è corretta così com'è e il catalogo è aggiornato per le altre.
+
+**Da cosa si distinguono.** Serve un dato che il Log non dà: il log del server e
+l'ora esatta dell'ultima lettura riuscita. Le prove:
+
+1. **Log del server**, con i timestamp, **intorno al minuto dell'aggiornamento**:
+   due GET di `indice.txt` ravvicinate (una 200 e una fallita/assente) ⇒ H-A o
+   H-B; una sola GET 200 ⇒ H-C o riga vecchia.
+2. **Log dell'app**: dalla correzione la riga dice **quando** è stata la lettura
+   riuscita («ultima lettura riuscita alle HH:mm; le liste restano quelle»), quindi
+   si vede subito se l'errore è di adesso o di prima. Se la lettura riuscita è
+   nel futuro dell'errore, è una sovrapposizione.
+3. **Con il log del server a livello verboso** (`python3 -m http.server` non lo
+   mostra, ma un piccolo handler sì) si distingue una richiesta **mai arrivata**
+   da una che è arrivata e ha fallito: è l'unico modo per separare H-C da un
+   problema di trasporto.
+
+**Correzione (`49fd5aa6`, `6cf3f3c8`).**
+
+- `prepare()` è **serializzato** (`prepareMutex`): una risoluzione alla volta,
+  niente stato pubblicato fuori ordine;
+- `resolveStamp`: ogni esito vale solo se è il più recente;
+- la nota sulla copia è **vera**: «non è stato riletto in questa sessione» se non
+  c'è ancora una lettura riuscita, «ultima lettura riuscita alle HH:mm; le liste
+  restano quelle» se c'è.
+
+**Test di regressione:** `una lettura fallita arrivata dopo una riuscita non
+lascia la riga nel Log` (letture sovrapposte), `un indice mai letto in questa
+sessione dice l'errore, e spiega che serve un aggiornamento`, più i quattro di
+§6.10.
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
