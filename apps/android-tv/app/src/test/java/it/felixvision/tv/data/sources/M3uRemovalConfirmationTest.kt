@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -517,8 +518,6 @@ class M3uRemovalConfirmationTest {
             val uno = lista(1)
             val due = lista(2)
             seedIndex(uno, due)
-            val registry = M3uUrlRegistry(listOf(index))
-
             // (a) indice invariato: la rilettura conferma l'anteprima → applica.
             // Un servizio a parte: la conferma lascia su disco le liste uscite
             // dall'indice, e (b) deve partire da una situazione pulita.
@@ -534,11 +533,21 @@ class M3uRemovalConfirmationTest {
             assertNull("e la proposta non c'è più", first.pendingRemoval.value)
 
             // (b) stessa situazione, ma alla conferma la rete non risponde: la
-            // proposta resta e **niente** esce dal catalogo.
+            // proposta resta e **niente** esce dal catalogo. Cartella sua (e
+            // copia dell'indice sua): (a) ha lasciato su disco la conferma della
+            // stessa lista, che qui non deve contare.
+            val secondo = freshDir("rete-giu")
+            withContext(Dispatchers.IO) {
+                M3uIndexCache(cacheDir = secondo).save(
+                    M3uIndexCache.Snapshot(
+                        fetchedAtMillis = 0L,
+                        entries = mapOf(indexPath() to listOf(uno, due)),
+                    ),
+                )
+            }
             val nuovo = M3uUrlRegistry(listOf(index))
             server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
-            // Cartella sua: (a) ha lasciato su disco la conferma della stessa lista.
-            val second = service(nuovo, dir = freshDir("rete-giu"))
+            val second = service(nuovo, dir = secondo)
             second.prepare(forceRefresh = true)
             val pending = second.pendingRemoval.value!!
             jumpAhead()

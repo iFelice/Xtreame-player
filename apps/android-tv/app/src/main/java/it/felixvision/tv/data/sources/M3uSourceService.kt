@@ -394,10 +394,9 @@ class M3uSourceService(
         val confirmed = registry.confirmedRemovedLists()
         val known = LinkedHashSet<String>()
         known += registry.playlists()
-        known += snapshot?.entries.orEmpty().values.flatten()
-        // Una lista già uscita dall'indice (confermata) non va riproposta: non
-        // è un fatto nuovo, la sua riga è già nel suo posto.
-        known -= confirmed.toSet()
+        // La copia dell'indice non ripropone le liste già confermate fuori
+        // indice: non è un fatto nuovo, è una decisione già presa.
+        known += snapshot?.entries.orEmpty().values.flatten().filter { it !in confirmed }
         // Elenco di lavoro: con una lettura pulita è quello letto; altrimenti si
         // tiene tutto quello che si conosceva, più quello che si è appena letto.
         val effective = if (cleanRead) current.toList() else (known + current).toList()
