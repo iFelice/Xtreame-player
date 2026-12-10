@@ -1097,6 +1097,45 @@ class M3uRemovalConfirmationTest {
     }
 
     @Test
+    fun `una lettura fallita arrivata dopo una riuscita non lascia la riga nel Log`() = runBlocking {
+        // Due risoluzioni possono sovrapporsi (avvio, aggiornamento manuale,
+        // controllo periodico dei 5 minuti): il servizio non le serializza.
+        // Se la fallita finisce **dopo** una riuscita, la riga d'errore resterebbe
+        // per sempre addosso a un catalogo aggiornato.
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        val tre = lista(3)
+        seedIndex(uno, due)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        service.prepare(forceRefresh = true)
+        assertEquals(null, service.indexError.value)
+
+        // "Aggiorna catalogo" riuscito: l3 entra.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody(indexBody(uno, tre))
+                .setBodyDelay(150, java.util.concurrent.TimeUnit.MILLISECONDS),
+        )
+        val good = async(Dispatchers.Default) { service.prepare(forceRefresh = true) }
+        delay(30)
+        // Nel frattempo un controllo periodico non riesce (rete giù): parte dopo,
+        // ma la sua richiesta è più veloce.
+        server.enqueue(MockResponse().setResponseCode(500))
+        val bad = async(Dispatchers.Default) { service.prepare(forceRefresh = true) }
+        listOf(good, bad).forEach { runCatching { it.await() } }
+
+        assertTrue("l3 è entrata", tre in registry.playlists())
+        assertNull(
+            "il Log non deve dire 'non raggiungibile' su un catalogo aggiornato",
+            service.indexError.value,
+        )
+        assertEquals("la proposta resta", listOf(due), service.pendingRemoval.value!!.removed)
+    }
+
+    @Test
     fun `senza proposta la conferma non fa niente`() = runBlocking {
         val registry = M3uUrlRegistry(listOf(indexPath()))
         val service = service(registry)

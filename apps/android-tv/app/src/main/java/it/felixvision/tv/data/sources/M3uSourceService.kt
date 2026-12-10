@@ -236,6 +236,17 @@ class M3uSourceService(
     @Volatile
     private var indexAttempted: Boolean = false
 
+    /** Serializza le risoluzioni dell'indice: una alla volta, mai sovrapposte. */
+    private val prepareMutex = Mutex()
+
+    /**
+     * Progressivo delle risoluzioni. Ogni esito (anche quello di una lettura
+     * fallita) vale solo se è il **più recente**: una risposta in ritardo non
+     * deve sovrascrivere lo stato con una diagnosi superata.
+     */
+    @Volatile
+    private var resolveStamp: Long = 0L
+
     /** Tentativi in silenzio già avviati, per sorgente. */
     private val retryJobs = HashMap<String, Job>()
 
@@ -304,9 +315,19 @@ class M3uSourceService(
      * @param forceRefresh `true` per "Aggiorna catalogo": ignora la scadenza.
      * @return `true` se l'elenco delle liste è cambiato.
      */
-    suspend fun prepare(forceRefresh: Boolean = false): Boolean {
+    suspend fun prepare(forceRefresh: Boolean = false): Boolean = prepareMutex.withLock {
+        // Una risoluzione alla volta. Due `prepare` sovrapposti (avvio,
+        // "Aggiorna catalogo", controllo dei 5 minuti) scrivevano lo stato
+        // nell'ordine in cui finivano le richieste: una lettura **fallita** che
+        // arrivava dopo una riuscita lasciava la sua riga d'errore addosso a un
+        // catalogo appena aggiornato. Non è un errore attuale: è un residuo.
+        prepareLocked(forceRefresh)
+    }
+
+    private suspend fun prepareLocked(forceRefresh: Boolean): Boolean {
         val entries = registry.entries()
         if (entries.isEmpty()) return false
+        val stamp = ++resolveStamp
         val snapshot = withContext(io) { indexCache.load() }
         // Il registro vive in memoria: a ogni avvio riparte vuoto. Le voci già
         // riconosciute come lista diretta tornano da qui, senza rete.
@@ -410,7 +431,12 @@ class M3uSourceService(
         }
         // Una riga che non cambia non si riscrive: il controllo periodico è ogni
         // cinque minuti e non deve spostare la data del problema.
-        if (diagnosis != _indexError.value) _indexError.value = diagnosis
+        //
+        // Solo l'esito **più recente** conta: se nel frattempo è partita (e
+        // finita) un'altra risoluzione, questa diagnosi è già vecchia.
+        if (stamp == resolveStamp && diagnosis != _indexError.value) {
+            _indexError.value = diagnosis
+        }
         rememberDirectLists(resolutions)
         // Lettura **pulita per forma**: ogni voce ha risposto e nessuna risposta
         // era troncata o con righe non valide. Solo in quel caso si può parlare
