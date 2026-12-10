@@ -400,7 +400,9 @@ class M3uColdStartSourcesTest {
         assertEquals("dopo due letture uguali le liste restano", 2, registry.playlists().size)
         assertNotNull("la proposta è ancora lì", service.pendingRemoval.value)
 
-        // Solo l'OK esplicito sull'anteprima le toglie dal catalogo.
+        // Solo l'OK esplicito sull'anteprima le toglie dal catalogo, e solo dopo
+        // una rilettura che confermi l'indice vuoto.
+        server.enqueue(MockResponse().setResponseCode(200).setBody("# svuotato\n"))
         val action = service.confirmRemoval(service.pendingRemoval.value!!.fingerprint)
         assertTrue(action is RemovalAction.Applied)
         assertTrue("confermato: l'elenco vuoto è la verità", registry.playlists().isEmpty())

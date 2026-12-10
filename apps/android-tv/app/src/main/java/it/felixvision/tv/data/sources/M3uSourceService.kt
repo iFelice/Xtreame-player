@@ -640,8 +640,10 @@ class M3uSourceService(
             if (indexGeneration != generation || registry.entries() != entries) {
                 return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Superseded)
             }
-            val current = withContext(io) { store.load() } ?: return@withLock RemovalAction.NothingPending
-            // Proposta cambiata (o annullata e rifatta) mentre si rileggeva.
+            // Proposta annullata (o sostituita) mentre si rileggeva: la conferma
+            // riguardava una proposta che non c'è più.
+            val current = withContext(io) { store.load() }
+                ?: return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Superseded)
             if (current != pending) return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Superseded)
             if (!M3uRemovalRules.canConfirm(current)) {
                 return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.UnverifiedLapse)
@@ -686,7 +688,7 @@ class M3uSourceService(
                 return@withLock RemovalReverification.Refused(RemovalAction.Stale.Reason.Superseded)
             }
             val current = withContext(io) { store.load() }
-                ?: return@withLock RemovalReverification.NothingPending
+                ?: return@withLock RemovalReverification.Refused(RemovalAction.Stale.Reason.Superseded)
             if (current != pending) {
                 return@withLock RemovalReverification.Refused(RemovalAction.Stale.Reason.Superseded)
             }

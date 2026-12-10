@@ -192,6 +192,8 @@ class M3uRemovalConfirmationTest {
         assertEquals(2, repository(registry, preferences).sources().count { it.type == SourceType.M3U })
         assertEquals(listOf("lista2"), service.pendingRemovalNames())
 
+        // La conferma rilegge l'indice: deve rispondere l'indice invariato.
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
         val action = service.confirmRemoval(pending.fingerprint)
 
         assertTrue(action is RemovalAction.Applied)
@@ -341,6 +343,7 @@ class M3uRemovalConfirmationTest {
         val repository = repository(registry, preferences)
         val id = Sources.m3uId(due)
         repository.setEnabled(id, false)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
         service.confirmRemoval(service.pendingRemoval.value!!.fingerprint)
         assertEquals(
             "spenta e fuori indice",
@@ -385,6 +388,7 @@ class M3uRemovalConfirmationTest {
         assertEquals(1, removalRow.size)
         assertFalse("non contiene indirizzi", removalRow.single().message.contains("http"))
 
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
         service.confirmRemoval(pending.fingerprint)
 
         // Dopo la conferma la lista non è più "fuori indice per errore": è fuori
@@ -410,6 +414,8 @@ class M3uRemovalConfirmationTest {
         val firstRegistry = M3uUrlRegistry(listOf(index))
         val first = service(firstRegistry)
         first.prepare(forceRefresh = true)
+        // La conferma rilegge l'indice: risponde ancora senza `due`.
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
         first.confirmRemoval(first.pendingRemoval.value!!.fingerprint)
         assertEquals(listOf(uno), firstRegistry.playlists())
 
