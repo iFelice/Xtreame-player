@@ -1129,9 +1129,11 @@ class M3uRemovalConfirmationTest {
         listOf(good, bad).forEach { runCatching { it.await() } }
 
         assertTrue("l3 è entrata", tre in registry.playlists())
-        assertNull(
-            "il Log non deve dire 'non raggiungibile' su un catalogo aggiornato",
-            service.indexError.value,
+        val error = service.indexError.value
+        assertNotNull("la rilettura fallita è un fatto e va detto", error)
+        assertTrue(
+            "ma la riga non deve far credere che le liste a schermo siano vecchie",
+            !error!!.contains("si usa la copia salvata") && error.contains("ultima lettura riuscita"),
         )
         assertEquals("la proposta resta", listOf(due), service.pendingRemoval.value!!.removed)
     }
@@ -1151,9 +1153,8 @@ class M3uRemovalConfirmationTest {
             val error = service.indexError.value
             assertNotNull("l'errore c'è: nessuna lettura riuscita in questa sessione", error)
             assertTrue(
-                "e non promette una copia che non è stata verificata adesso",
-                error!!.contains("non riletta in questa sessione") ||
-                    error.contains("Aggiorna catalogo"),
+                "e dice che la copia non è stata verificata adesso",
+                error!!.contains("non è stato riletto in questa sessione"),
             )
             assertEquals("le liste conosciute restano", setOf(uno, due), registry.playlists().toSet())
         }
