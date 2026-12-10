@@ -1189,10 +1189,17 @@ class M3uRemovalConfirmationTest {
         val index = indexPath()
         val uno = lista(1)
         val due = lista(2)
-        seedIndex(uno, due)
+        // Cartella pulita ma con la copia dell'indice: `due` è conosciuta e
+        // l'indice non la elenca, quindi nasce la proposta da esaminare.
+        val dir = freshDir("motivo-rifiuto")
+        withContext(Dispatchers.IO) {
+            M3uIndexCache(cacheDir = dir).save(
+                M3uIndexCache.Snapshot(fetchedAtMillis = 0L, entries = mapOf(index to listOf(uno, due))),
+            )
+        }
         server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
         val registry = M3uUrlRegistry(listOf(index))
-        val service = service(registry, dir = freshDir("motivo-rifiuto"))
+        val service = service(registry, dir = dir)
         service.prepare(forceRefresh = true)
         val shown = service.pendingRemoval.value!!
 
