@@ -1,7 +1,22 @@
 package it.felixvision.tv.ui.archive
 
 import android.graphics.Bitmap
-import android.graphics.Movie
+import android.graphics.Canvas
+
+/** Operazioni minime necessarie al viewer per riprodurre un'immagine animata. */
+interface ArchivePhotoAnimation {
+    val width: Int
+    val height: Int
+    val durationMillis: Int
+
+    fun setTime(timeMillis: Int)
+    fun draw(canvas: Canvas, x: Float, y: Float)
+}
+
+/** Decodifica un'immagine animata; l'implementazione Android usa [android.graphics.Movie]. */
+fun interface ArchivePhotoAnimationDecoder {
+    fun decode(bytes: ByteArray): ArchivePhotoAnimation?
+}
 
 /** Contenuto immagine dell'Archivio, statico oppure animato. */
 sealed interface ArchivePhotoAsset {
@@ -16,10 +31,9 @@ sealed interface ArchivePhotoAsset {
         override val height: Int get() = bitmap.height
     }
 
-    /** GIF mantenuta come [Movie] così il viewer può disegnare i frame successivi. */
-    @Suppress("DEPRECATION")
+    /** GIF mantenuta come animazione decodificata così il viewer disegna i frame successivi. */
     data class Animated(
-        val movie: Movie,
+        val animation: ArchivePhotoAnimation,
         override val previewBitmap: Bitmap,
         override val width: Int,
         override val height: Int,

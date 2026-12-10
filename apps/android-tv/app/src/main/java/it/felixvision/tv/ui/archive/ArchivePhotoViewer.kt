@@ -473,8 +473,8 @@ private fun AnimatedArchivePhoto(
     asset: ArchivePhotoAsset.Animated,
     modifier: Modifier = Modifier,
 ) {
-    var frameTimeMillis by remember(asset.movie) { mutableIntStateOf(0) }
-    LaunchedEffect(asset.movie, asset.durationMillis) {
+    var frameTimeMillis by remember(asset.animation) { mutableIntStateOf(0) }
+    LaunchedEffect(asset.animation, asset.durationMillis) {
         val startedAt = SystemClock.uptimeMillis()
         while (true) {
             frameTimeMillis = (
@@ -495,8 +495,8 @@ private fun AnimatedArchivePhoto(
         val saveCount = canvas.save()
         canvas.translate(left, top)
         canvas.scale(fitScale, fitScale)
-        asset.movie.setTime(frameTimeMillis)
-        asset.movie.draw(canvas, 0f, 0f)
+        asset.animation.setTime(frameTimeMillis)
+        asset.animation.draw(canvas, 0f, 0f)
         canvas.restoreToCount(saveCount)
     }
 }

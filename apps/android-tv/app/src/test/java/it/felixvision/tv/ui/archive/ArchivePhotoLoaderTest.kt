@@ -1,6 +1,7 @@
 package it.felixvision.tv.ui.archive
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.felixvision.tv.data.archive.ArchiveCredentials
 import it.felixvision.tv.data.archive.ArchiveEntry
@@ -23,11 +24,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ArchivePhotoLoaderTest {
 
     private val root = "https://dav.esempio.test/dav"
@@ -72,6 +71,16 @@ class ArchivePhotoLoaderTest {
         }
     }
 
+    private class FakeArchivePhotoAnimation : ArchivePhotoAnimation {
+        override val width = 4
+        override val height = 4
+        override val durationMillis = 160
+
+        override fun setTime(timeMillis: Int) = Unit
+
+        override fun draw(canvas: Canvas, x: Float, y: Float) = Unit
+    }
+
     @Test
     fun `il campionamento considera il lato dominante di panoramiche e verticali`() {
         val loader = ArchivePhotoLoader(
@@ -89,10 +98,16 @@ class ArchivePhotoLoaderTest {
 
     @Test
     fun `una GIF viene mantenuta come immagine animata`() = runBlocking {
+        val animationDecoderCalls = AtomicInteger()
         val loader = ArchivePhotoLoader(
             dav = ImageDav(animatedGifBytes()),
             targetWidthPx = 1920,
             targetHeightPx = 1080,
+            animationDecoder = ArchivePhotoAnimationDecoder { bytes ->
+                assertTrue(bytes.isNotEmpty())
+                animationDecoderCalls.incrementAndGet()
+                FakeArchivePhotoAnimation()
+            },
         )
         val gif = ArchiveEntry(
             name = "animazione.gif",
@@ -105,7 +120,8 @@ class ArchivePhotoLoaderTest {
 
         assertEquals(4, animated.width)
         assertEquals(4, animated.height)
-        assertTrue(animated.durationMillis > 0)
+        assertEquals(160, animated.durationMillis)
+        assertEquals(1, animationDecoderCalls.get())
     }
 
     @Test

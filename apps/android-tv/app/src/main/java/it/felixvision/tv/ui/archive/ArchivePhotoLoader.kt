@@ -40,6 +40,7 @@ class ArchivePhotoLoader(
     private val targetWidthPx: Int,
     private val targetHeightPx: Int,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val animationDecoder: ArchivePhotoAnimationDecoder = AndroidArchivePhotoAnimationDecoder,
 ) {
 
     private data class Loaded(val key: String, val asset: ArchivePhotoAsset)
@@ -145,10 +146,10 @@ class ArchivePhotoLoader(
     @Suppress("DEPRECATION")
     private fun decodeAsset(entry: ArchiveEntry, bytes: ByteArray): ArchivePhotoAsset? {
         if (isGif(entry)) {
-            val movie = Movie.decodeByteArray(bytes, 0, bytes.size)
-            if (movie != null && movie.width() > 0 && movie.height() > 0) {
-                val width = movie.width()
-                val height = movie.height()
+            val animation = animationDecoder.decode(bytes)
+            if (animation != null && animation.width > 0 && animation.height > 0) {
+                val width = animation.width
+                val height = animation.height
                 val sample = sampleSize(width, height)
                 val previewWidth = (width / sample).coerceAtLeast(1)
                 val previewHeight = (height / sample).coerceAtLeast(1)
@@ -158,14 +159,14 @@ class ArchivePhotoLoader(
                     previewWidth.toFloat() / width,
                     previewHeight.toFloat() / height,
                 )
-                movie.setTime(0)
-                movie.draw(canvas, 0f, 0f)
+                animation.setTime(0)
+                animation.draw(canvas, 0f, 0f)
                 return ArchivePhotoAsset.Animated(
-                    movie = movie,
+                    animation = animation,
                     previewBitmap = preview,
                     width = width,
                     height = height,
-                    durationMillis = movie.duration().coerceAtLeast(1),
+                    durationMillis = animation.durationMillis.coerceAtLeast(1),
                 )
             }
         }
@@ -223,5 +224,28 @@ class ArchivePhotoLoader(
     companion object {
         /** Foto tenute in memoria: corrente più le due vicine. */
         const val MAX_CACHED = 3
+    }
+}
+
+@Suppress("DEPRECATION")
+private object AndroidArchivePhotoAnimationDecoder : ArchivePhotoAnimationDecoder {
+    override fun decode(bytes: ByteArray): ArchivePhotoAnimation? =
+        Movie.decodeByteArray(bytes, 0, bytes.size)?.let(::AndroidArchivePhotoAnimation)
+}
+
+@Suppress("DEPRECATION")
+private class AndroidArchivePhotoAnimation(
+    private val movie: Movie,
+) : ArchivePhotoAnimation {
+    override val width: Int get() = movie.width()
+    override val height: Int get() = movie.height()
+    override val durationMillis: Int get() = movie.duration()
+
+    override fun setTime(timeMillis: Int) {
+        movie.setTime(timeMillis)
+    }
+
+    override fun draw(canvas: Canvas, x: Float, y: Float) {
+        movie.draw(canvas, x, y)
     }
 }
