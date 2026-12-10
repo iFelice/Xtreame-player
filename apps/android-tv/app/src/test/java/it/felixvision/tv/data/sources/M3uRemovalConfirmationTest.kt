@@ -100,14 +100,18 @@ class M3uRemovalConfirmationTest {
      */
     private var now = 1_000_000L
 
-    private fun service(registry: M3uUrlRegistry) = M3uSourceService(
+    /** Cartella separata: uno scenario che deve partire senza memoria su disco. */
+    private fun freshDir(name: String): File =
+        File(directory, name).apply { mkdirs() }
+
+    private fun service(registry: M3uUrlRegistry, dir: File = directory) = M3uSourceService(
         clock = { now },
         client = M3uClient(OkHttpClient()),
-        cache = M3uCache(cacheDir = directory),
-        indexCache = M3uIndexCache(cacheDir = directory),
+        cache = M3uCache(cacheDir = dir),
+        indexCache = M3uIndexCache(cacheDir = dir),
         registry = registry,
-        directListStore = M3uDirectListStore(cacheDir = directory),
-        removalStore = M3uRemovalStore(dir = directory),
+        directListStore = M3uDirectListStore(cacheDir = dir),
+        removalStore = M3uRemovalStore(dir = dir),
         noveltyStore = M3uNoveltyStore(dir = directory),
         scope = scope,
         io = Dispatchers.Unconfined,
@@ -533,7 +537,8 @@ class M3uRemovalConfirmationTest {
             // proposta resta e **niente** esce dal catalogo.
             val nuovo = M3uUrlRegistry(listOf(index))
             server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
-            val second = service(nuovo)
+            // Cartella sua: (a) ha lasciato su disco la conferma della stessa lista.
+            val second = service(nuovo, dir = freshDir("rete-giu"))
             second.prepare(forceRefresh = true)
             val pending = second.pendingRemoval.value!!
             jumpAhead()
@@ -580,18 +585,18 @@ class M3uRemovalConfirmationTest {
         assertEquals("la proposta resta, identica", shown, service.pendingRemoval.value)
         assertTrue(service.removedListUrls().isEmpty())
 
-        // Quando la rete torna con un indice **diverso**, l'impronta non torna:
-        // la conferma dell'anteprima vecchia resta rifiutata, e la proposta nuova
-        // è quella da guardare.
-        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno, due)))
+        // Quando la rete torna con un indice **diverso** (c'è una lista nuova, ma
+        // `due` continua a mancare), l'impronta calcolata adesso non è quella
+        // dell'anteprima: la conferma vecchia resta rifiutata.
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno, tre, "http://${server.hostName}:${server.port}/lista4.m3u8")))
         val again = service.confirmRemoval(shown.fingerprint)
         assertEquals(
             "l'indice è cambiato",
             RemovalAction.Stale(RemovalAction.Stale.Reason.Changed),
             again,
         )
-        assertTrue("due è tornata, non esce", registry.playlists().contains(due))
-        assertTrue(service.removedListUrls().isEmpty())
+        assertTrue("niente applicato", service.removedListUrls().isEmpty())
+        assertEquals("la proposta resta quella da rivedere", shown, service.pendingRemoval.value)
     }
 
     @Test
