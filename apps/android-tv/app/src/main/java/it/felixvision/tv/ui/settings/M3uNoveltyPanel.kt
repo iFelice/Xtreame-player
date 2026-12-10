@@ -125,6 +125,18 @@ object M3uRemovalPanel {
     /** Avviso quando l'indice è cambiato dopo l'anteprima. */
     const val STALE: String = "L'indice è cambiato: la verifica è stata rifatta, guarda la nuova proposta."
 
+    /** Pulsante che rilegge l'indice e riapplica la proposta, se è ancora valida. */
+    const val RETRY_LABEL: String = "Riprova"
+
+    /** La rilettura dell'indice prima della conferma non è andata a buon fine. */
+    const val UNREADABLE: String =
+        "Niente è cambiato: l'indice non è stato riletto, quindi la lista non esce dal " +
+            "catalogo. Le liste restano attive; riprova quando l'indice risponde."
+
+    /** Una delle liste da togliere è tornata nell'indice. */
+    const val RETURNED: String =
+        "Niente è cambiato: una delle liste è di nuovo nell'indice. La proposta è da rivedere."
+
     /**
      * Perché una conferma non si è potuta applicare quando la proposta, più che
      * cambiata, non è **verificata**: l'ultima lettura dell'indice non è andata a

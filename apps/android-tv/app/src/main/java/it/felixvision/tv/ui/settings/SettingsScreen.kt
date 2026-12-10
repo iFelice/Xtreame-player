@@ -262,6 +262,7 @@ fun SettingsScreen(
                     removalMessage = state.removalMessage,
                     removalNotice = state.removalNotice,
                     onConfirmRemoval = viewModel::confirmRemoval,
+                    onRetryRemoval = viewModel::retryRemoval,
                     onDismissRemoval = viewModel::dismissRemoval,
                     removedNames = state.removedNames,
                     noveltyRows = state.noveltyRows,

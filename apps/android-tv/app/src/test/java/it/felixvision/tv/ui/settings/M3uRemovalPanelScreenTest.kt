@@ -3,8 +3,11 @@ package it.felixvision.tv.ui.settings
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
@@ -57,6 +60,7 @@ class M3uRemovalPanelScreenTest {
         removedNames: List<String> = emptyList(),
         notice: String? = null,
         onConfirm: (String) -> Unit = {},
+        onRetry: () -> Unit = {},
         onDismiss: () -> Unit = {},
     ) {
         rule.setContent {
@@ -69,6 +73,7 @@ class M3uRemovalPanelScreenTest {
                     removedNames = removedNames,
                     removalNotice = notice,
                     onConfirmRemoval = onConfirm,
+                    onRetryRemoval = onRetry,
                     onDismissRemoval = onDismiss,
                 )
             }
@@ -177,6 +182,29 @@ class M3uRemovalPanelScreenTest {
         rule.onNodeWithTag("settings_m3u_removal_dismiss").assertIsDisplayed()
 
         assertEquals("niente confermato", null, confirmed)
+    }
+
+    @Test
+    fun `una conferma rifiutata per indice non rileggibile offre di riprovare`() {
+        var retried = 0
+        page(removalRow = row(), notice = M3uRemovalPanel.UNREADABLE, onRetry = { retried++ })
+
+        rule.onNodeWithTag("settings_m3u_removal_notice")
+            .assertTextContains(M3uRemovalPanel.UNREADABLE, substring = true)
+        // Le liste restano: la proposta è ancora lì, con la sua conferma.
+        rule.onNodeWithTag("settings_m3u_removal_card").assertIsDisplayed()
+        rule.onNodeWithTag("settings_m3u_removal_confirm").assertIsEnabled()
+
+        rule.onNodeWithTag("settings_m3u_removal_retry").performClick()
+        rule.waitForIdle()
+        assertEquals("il riprova rilegge l'indice", 1, retried)
+    }
+
+    @Test
+    fun `senza una conferma rifiutata il riprova non c'è`() {
+        page(removalRow = row())
+
+        rule.onNodeWithTag("settings_m3u_removal_retry").assertDoesNotExist()
     }
 
     @Test

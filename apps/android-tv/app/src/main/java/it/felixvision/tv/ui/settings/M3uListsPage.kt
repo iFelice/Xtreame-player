@@ -87,6 +87,8 @@ internal fun M3uListsPage(
     /** Spiegazione di una conferma rifiutata: resta anche cambiando proposta. */
     removalNotice: String? = null,
     onConfirmRemoval: (String) -> Unit = {},
+    /** Rilegge l'indice e riapplica la proposta se è ancora valida ("Riprova"). */
+    onRetryRemoval: () -> Unit = {},
     onDismissRemoval: () -> Unit = {},
     onConfirmNovelty: (String, String) -> Unit = { _, _ -> },
     onAlignNoveltyClock: (String) -> Unit = {},
@@ -225,6 +227,7 @@ internal fun M3uListsPage(
                     notice = removalNotice,
                     scale = scale,
                     onConfirm = { onConfirmRemoval(removalRow.fingerprint) },
+                    onRetry = onRetryRemoval,
                     onDismiss = onDismissRemoval,
                 )
             }
@@ -346,6 +349,7 @@ private fun M3uRemovalCard(
     notice: String?,
     scale: UiScale,
     onConfirm: () -> Unit,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     Column(
@@ -438,6 +442,18 @@ private fun M3uRemovalCard(
                 enabled = !row.unverified,
                 modifier = Modifier.testTag("settings_m3u_removal_confirm"),
             )
+            // Una conferma rifiutata perché l'indice non si è potuto rileggere
+            // non deve lasciare solo "annulla": si riprova senza rifare tutto
+            // l'aggiornamento del catalogo.
+            if (notice == M3uRemovalPanel.UNREADABLE) {
+                FvpPrimaryButton(
+                    text = M3uRemovalPanel.RETRY_LABEL,
+                    onClick = onRetry,
+                    scale = scale,
+                    enabled = !row.unverified,
+                    modifier = Modifier.testTag("settings_m3u_removal_retry"),
+                )
+            }
             FvpSecondaryButton(
                 text = if (row.unverified) M3uRemovalPanel.DISMISS_ONLY_LABEL
                 else M3uRemovalPanel.DISMISS_LABEL,

@@ -18,7 +18,6 @@ import it.felixvision.tv.data.protection.ProtectedSession
 import it.felixvision.tv.data.log.IssueEntry
 import it.felixvision.tv.data.log.IssueLog
 import it.felixvision.tv.data.sources.M3uErrorRow
-import it.felixvision.tv.data.m3u.M3uRemovalRules
 import it.felixvision.tv.data.sources.RemovalAction
 import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.Sources
@@ -797,14 +796,10 @@ class SettingsViewModel(
     /** Conferma la rimozione **esaminata**: vale solo per quell'impronta. */
     fun confirmRemoval(fingerprint: String) {
         viewModelScope.launch {
-            // La conferma si applica solo a una proposta **verificata** con quella
-        // impronta; l'esito `Stale` può arrivare anche dalla sola proposta
-        // (indice non riletto) e in questo caso la spiegazione è un'altra.
-        val verifiedBefore = M3uRemovalRules.confirmable(
-            container.m3uSourceService.pendingRemoval.value,
-            fingerprint,
-        )
-        val action = runCatching {
+            // La conferma rilegge l'indice prima di applicare: se non ci riesce
+            // (o se è cambiato) non toglie niente e conserva la proposta. La
+            // spiegazione mostrata dipende dal motivo, non da un "non si sa".
+            val action = runCatching {
                 container.m3uSourceService.confirmRemoval(fingerprint)
             }.getOrElse { RemovalAction.Unavailable(it.message.orEmpty()) }
             if (action is RemovalAction.Applied) {
@@ -817,10 +812,38 @@ class SettingsViewModel(
                     removalMessage = removalActionText(action),
                     // Se la conferma è stata rifiutata, la spiegazione resta
                     // visibile anche se la proposta a schermo nel frattempo cambia.
-                    removalNotice = when {
-                        action !is RemovalAction.Stale -> null
-                        !verifiedBefore -> M3uRemovalPanel.NOT_VERIFIED
-                        else -> removalActionText(action)
+                    removalNotice = if (action is RemovalAction.Stale) {
+                        removalActionText(action)
+                    } else {
+                        null
+                    },
+                )
+            }
+            runCatching { container.m3uIssueCollector.refresh() }
+        }
+    }
+
+    /**
+     * "Riprova" dopo una conferma rifiutata perché l'indice non era leggibile:
+     * rilegge l'indice e applica la proposta se è ancora valida. Niente catalogo
+     * aggiornato, niente seconda verifica: una sola lettura.
+     */
+    fun retryRemoval() {
+        viewModelScope.launch {
+            val action = runCatching {
+                container.m3uSourceService.reconfirmRemoval()
+            }.getOrElse { RemovalAction.Unavailable(it.message.orEmpty()) }
+            if (action is RemovalAction.Applied) {
+                container.sourceRepository.notifyChanged()
+            }
+            refreshSources()
+            _ui.update {
+                it.copy(
+                    removalMessage = removalActionText(action),
+                    removalNotice = if (action is RemovalAction.Stale) {
+                        removalActionText(action)
+                    } else {
+                        null
                     },
                 )
             }
@@ -850,7 +873,16 @@ class SettingsViewModel(
             } else {
                 "Fatto: ${action.removed} liste escono dal catalogo. Copia, storico, preferiti e scelte restano."
             }
-        RemovalAction.Stale -> M3uRemovalPanel.STALE
+        is RemovalAction.Stale -> when (action.reason) {
+            // La proposta è rimasta senza verifica: non c'è un contenuto esaminato.
+            RemovalAction.Stale.Reason.UnverifiedLapse -> M3uRemovalPanel.NOT_VERIFIED
+            // L'indice riletto non è più quello dell'anteprima.
+            RemovalAction.Stale.Reason.Changed -> M3uRemovalPanel.STALE
+            // Nessuna certezza sul contenuto attuale: non si applica "alla cieca".
+            RemovalAction.Stale.Reason.Unreadable -> M3uRemovalPanel.UNREADABLE
+            // Una delle liste è tornata: non c'è più niente da rimuovere.
+            RemovalAction.Stale.Reason.Returned -> M3uRemovalPanel.RETURNED
+        }
         RemovalAction.NothingPending -> "Non c'è più niente da confermare."
         is RemovalAction.Unavailable ->
             if (action.reason.isBlank()) "Azione non disponibile adesso."

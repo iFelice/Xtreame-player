@@ -69,14 +69,40 @@ data class ReadOutcome(
  *
  * - [Applied] le liste esaminate escono dal catalogo (copia, storico e scelte
  *   restano su disco);
- * - [Stale] l'indice è cambiato dopo l'anteprima: non è stato applicato niente,
- *   la verifica va rifatta;
+ * - [Stale] la conferma non si applica (indice non rileggibile, contenuto
+ *   incompleto o lista tornata): non è stato applicato niente, la proposta
+ *   resta e la verifica va rifatta;
  * - [NothingPending] non c'era niente da confermare;
- * - [Unavailable] il meccanismo non è disponibile (nessuna proposta salvata).
+ * - [Unavailable] il meccanismo non è disponibile (proposta illeggibile).
+ *
+ * La conferma non si applica mai "alla cieca": prima di togliere qualcosa dal
+ * catalogo l'indice viene **riletto** e confrontato con quello esaminato.
  */
 sealed interface RemovalAction {
     data class Applied(val removed: Int) : RemovalAction
-    data object Stale : RemovalAction
+
+    /**
+     * @param reason perché non si è applicato([UnverifiedLapse] per una
+     *   proposta rimasta senza verifica, [Changed] per un indice diverso,
+     *   [Unreadable] per una rilettura impossibile, [Returned] per una lista
+     *   tornata nell'indice).
+     */
+    data class Stale(val reason: Reason) : RemovalAction {
+        enum class Reason {
+            /** La proposta non era verificata (ricostruita senza indice letto). */
+            UnverifiedLapse,
+
+            /** L'indice riletto è diverso da quello esaminato. */
+            Changed,
+
+            /** La rilettura non è andata a buon fine (rete, contenuto non valido). */
+            Unreadable,
+
+            /** Una delle liste da rimuovere è tornata nell'indice. */
+            Returned,
+        }
+    }
+
     data object NothingPending : RemovalAction
     data class Unavailable(val reason: String) : RemovalAction
 }
@@ -191,6 +217,10 @@ class M3uSourceService(
 
     /** Tentativi già consumati, per sorgente (letto anche dal Log). */
     private val retryAttempts = ConcurrentHashMap<String, Int>()
+
+    /** Quando l'indice è stato risolto l'ultima volta (millis dello [clock]). */
+    @Volatile
+    private var lastResolvedAtMillis: Long = 0L
 
     /** Lista di [source]: dalla copia in memoria, dal disco o dalla rete. */
     suspend fun playlist(source: Source, forceRefresh: Boolean = false): M3uPlaylist? {
@@ -467,6 +497,9 @@ class M3uSourceService(
         _pendingRemoval.value = withContext(io) {
             removalStore?.save(pending ?: M3uRemovalRules.Pending())
         }
+        // Da qui la proposta descrive **questa** lettura: una conferma entro
+        // [FRESH_READ_MILLIS] non deve rileggere l'indice da capo.
+        lastResolvedAtMillis = clock.nowMillis()
         val previous = registry.playlists()
         // Con una lettura pulita l'elenco scritto è esattamente quello letto
         // (le rimozioni in attesa restano fuori dall'indice **conosciuto** e
@@ -552,14 +585,113 @@ class M3uSourceService(
      * delle date, preferiti e avanzamento, l'interruttore "Mostra". Una lista
      * riabilitata in futuro riprende il suo stato salvato.
      */
-    suspend fun confirmRemoval(fingerprint: String): RemovalAction = mutex.withLock {
-        val store = removalStore ?: return@withLock RemovalAction.Unavailable("nessuna proposta")
-        val pending = withContext(io) { store.load() } ?: return@withLock RemovalAction.NothingPending
+    suspend fun confirmRemoval(fingerprint: String): RemovalAction {
+        val store = removalStore ?: return RemovalAction.Unavailable("nessuna proposta")
+        val pending = withContext(io) { store.load() } ?: return RemovalAction.NothingPending
         // Una proposta senza lettura pulita non si conferma: non c'è un contenuto
         // esaminato a cui legare l'OK.
-        if (!M3uRemovalRules.confirmable(pending, fingerprint)) {
-            return@withLock RemovalAction.Stale
+        val lapsed = !M3uRemovalRules.confirmable(pending, fingerprint)
+        // L'indice **riletto adesso**: la conferma vale solo se quello che si
+        // toglie non c'è più in una risposta certa. Gratis se il catalogo è stato
+        // appena aggiornato; altrimenti è una lettura vera, che può fallire.
+        val recheck = if (lapsed) null else recheckIndex()
+        return mutex.withLock {
+            val current = withContext(io) { store.load() } ?: return@withLock RemovalAction.NothingPending
+            // Se nel frattempo (rilettura compresa) la proposta è cambiata, la
+            // conferma dell'anteprima vista non vale più: la proposta nuova resta.
+            if (current != pending) return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Changed)
+            if (lapsed || !M3uRemovalRules.confirmable(current, fingerprint)) {
+                return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.UnverifiedLapse)
+            }
+            when (recheck) {
+                // Non si toglie niente se non si è potuta verificare adesso la
+                // risposta: la proposta resta, le liste restano attive.
+                null, is Recheck.Unreadable ->
+                    return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Unreadable)
+                // Il catalogo è appena stato letto (entro [FRESH_READ_MILLIS]):
+                // la proposta descrive quella lettura, non serve rileggere.
+                is Recheck.NotDue -> Unit
+                is Recheck.Read -> {
+                    // Una lista tornata nell'indice non è più "sparita": la
+                    // proposta è da rivedere, non da applicare.
+                    if (current.removed.any { it in recheck.current }) {
+                        return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Returned)
+                    }
+                    // Impronta calcolata adesso sullo stesso contenuto: se non è
+                    // quella esaminata, l'indice è cambiato.
+                    val fresh = M3uRemovalRules.fingerprint(recheck.current + current.removed)
+                    if (fresh != current.fingerprint) {
+                        return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Changed)
+                    }
+                }
+            }
+            apply(current, store)
         }
+    }
+
+    /** Esito della rilettura dell'indice prima di applicare una rimozione. */
+    private sealed interface Recheck {
+        /** Indice non da rileggere adesso: il catalogo è appena stato aggiornato. */
+        data object NotDue : Recheck
+
+        /** Rilettura riuscita e **certa**: [current] è quello che l'indice contiene. */
+        data class Read(val current: Set<String>) : Recheck
+
+        /** Rilettura fallita del tutto (rete, contenuto non valido). */
+        data object Unreadable : Recheck
+    }
+
+    /**
+     * Rilegge l'indice **senza** toccare catalogo, proposta salvata o copia su
+     * disco: serve solo a sapere se quello che si vuole togliere non c'è più.
+     *
+     * Non passa dal mutex: [prepare] non lo prende mentre scarica, e la conferma
+     * non deve tenere fermo il catalogo (né il catalogo la conferma).
+     */
+    private suspend fun recheckIndex(force: Boolean = false): Recheck? {
+        val entries = registry.entries()
+        if (entries.isEmpty()) return null
+        // Il catalogo è stato aggiornato adesso: la proposta è il risultato di
+        // quella lettura, non c'è una finestra da colmare. Il "riprova" invece
+        // rilegge sempre: è nato proprio perché la prima lettura non è riuscita.
+        if (!force && clock.nowMillis() - lastResolvedAtMillis < FRESH_READ_MILLIS) {
+            return Recheck.NotDue
+        }
+        val current = LinkedHashSet<String>()
+        var clean = false
+        for (entry in entries) {
+            when (val fetched = client.fetchText(entry)) {
+                is M3uTextResult.Success -> {
+                    if (M3uIndex.looksLikePlaylist(fetched.text)) {
+                        current += entry
+                        clean = true
+                    } else {
+                        when (val index = M3uIndex.parse(fetched.text)) {
+                            is M3uIndexResult.Success -> {
+                                // Un indice troncato o con righe non valide ha
+                                // risposto, ma non è una risposta certa: da lì
+                                // non si toglie niente.
+                                if (index.complete && index.warning == null) {
+                                    current += index.urls
+                                    clean = true
+                                }
+                            }
+                            is M3uIndexResult.Failure -> {
+                                if (index.reason.isDeliberatelyEmpty) {
+                                    clean = true
+                                }
+                            }
+                        }
+                    }
+                }
+                is M3uTextResult.Failure -> Unit
+            }
+        }
+        return if (clean) Recheck.Read(current) else Recheck.Unreadable
+    }
+
+    /** Applica una proposta già verificata (dentro il mutex, dopo la rilettura). */
+    private suspend fun apply(pending: M3uRemovalRules.Pending, store: M3uRemovalStore): RemovalAction {
         // Applica: il registro non contiene più quelle liste. Con un registro
         // ancora vuoto non c'è niente da togliere (e non si deve inventare).
         val known = registry.playlists()
@@ -579,6 +711,42 @@ class M3uSourceService(
         withContext(io) { store.save(M3uRemovalRules.Pending()) }
         _pendingRemoval.value = null
         RemovalAction.Applied(pending.removed.size)
+    }
+
+    /**
+     * Rilegge l'indice e riapplica la proposta **salvata** se è ancora valida per
+     * il contenuto letto adesso. Serve al "riprova" della pagina dopo un
+     * `Stale`: è l'unica strada per cui una proposta resta applicabile senza un
+     * nuovo giro di aggiornamento del catalogo.
+     *
+     * Non pubblica niente e non tocca il catalogo se la rilettura non è certa.
+     */
+    suspend fun reconfirmRemoval(): RemovalAction {
+        val store = removalStore ?: return RemovalAction.Unavailable("nessuna proposta")
+        val pending = withContext(io) { store.load() } ?: return RemovalAction.NothingPending
+        if (!M3uRemovalRules.canConfirm(pending)) {
+            return RemovalAction.Stale(RemovalAction.Stale.Reason.UnverifiedLapse)
+        }
+        val recheck = recheckIndex(force = true)
+        if (recheck !is Recheck.Read) {
+            return RemovalAction.Stale(RemovalAction.Stale.Reason.Unreadable)
+        }
+        if (pending.removed.any { it in recheck.current }) {
+            return RemovalAction.Stale(RemovalAction.Stale.Reason.Returned)
+        }
+        return mutex.withLock {
+            val current = withContext(io) { store.load() } ?: return@withLock RemovalAction.NothingPending
+            // La proposta deve essere ancora quella letta: se nel frattempo è
+            // cambiata, la decisione va presa sull'anteprima nuova.
+            if (current != pending) return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Changed)
+            val fresh = M3uRemovalRules.fingerprint(recheck.current + current.removed)
+            if (fresh != current.fingerprint) {
+                return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Changed)
+            }
+            // La proposta ora aderisce al contenuto letto: si può applicare.
+            val verified = current.copy(unverified = false, fingerprint = fresh)
+            apply(verified, store)
+        }
     }
 
     /**
@@ -1138,5 +1306,12 @@ class M3uSourceService(
 
         /** Titolo della riga delle liste in attesa di conferma. */
         const val REMOVAL_ROW_TITLE = "Liste non più nell'indice"
+
+        /**
+         * Quanto vale una risoluzione dell'indice per la conferma di una
+         * rimozione: entro questa distanza la proposta descrive l'ultima lettura
+         * e la conferma non rilegge due volte di fila.
+         */
+        const val FRESH_READ_MILLIS: Long = 5 * 60 * 1000L
     }
 }
