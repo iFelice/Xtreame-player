@@ -841,6 +841,152 @@ class M3uRemovalConfirmationTest {
     }
 
     @Test
+    fun `una proposta in attesa sopravvive a un riavvio chiuso e non perde la lista`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        val preferences = InMemoryPreferences()
+        // Il riavvio non lascia tracce in memoria: tutto quello che resta è su
+        // disco (copia dell'indice, proposta salvata, sorgenti).
+        val firstRegistry = M3uUrlRegistry(listOf(index))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val first = service(firstRegistry)
+        first.prepare(forceRefresh = true)
+        assertEquals("proposta salvata", listOf(due), first.pendingRemoval.value!!.removed)
+
+        // Riavvio: registro in memoria vuoto, si riparte dalla copia.
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        service.loadPendingRemoval()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        service.prepare(forceRefresh = true)
+
+        assertNotNull(
+            "la proposta deve esserci ancora dopo il riavvio (errore indice: ${service.indexError.value})",
+            service.pendingRemoval.value,
+        )
+        assertEquals(listOf(due), service.pendingRemoval.value!!.removed)
+        assertTrue("l2 resta nel catalogo", due in registry.playlists())
+        assertTrue("niente è stato confermato", service.removedListUrls().isEmpty())
+        assertEquals("niente in 'Non più nell'indice'", emptyList<String>(), service.removedNames())
+        assertNull(
+            "e il Log non dice che l2 non è nell'indice",
+            M3uIssues.active(
+                stored = repository(registry, preferences).storedM3uSources(),
+                indexedUrls = service.indexedListUrls(),
+                indexError = service.indexError.value,
+                permanentErrors = service.permanentErrorRows(repository(registry, preferences).sources()),
+                confirmedRemovedUrls = service.removedListUrls(),
+            ).firstOrNull { it.message.contains(M3uIssues.OUT_OF_INDEX_MESSAGE) },
+        )
+    }
+
+    @Test
+    fun `una copia dell'indice che non contiene piu' la lista non fa sparire la proposta`() = runBlocking {
+        // Stato di partenza possibile dopo un aggiornamento della build: la
+        // proposta è su disco, ma la copia dell'indice (scritta da una versione
+        // precedente) elenca solo quello che l'indice contiene **davvero**.
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        withContext(Dispatchers.IO) {
+            M3uIndexCache(cacheDir = directory).save(
+                M3uIndexCache.Snapshot(fetchedAtMillis = 0L, entries = mapOf(index to listOf(uno))),
+            )
+            M3uRemovalStore(dir = directory).save(
+                M3uRemovalRules.Pending(
+                    removed = listOf(due),
+                    proposedAtMillis = 1_000_000L,
+                    fingerprint = M3uRemovalRules.fingerprint(listOf(uno, due)),
+                ),
+            )
+        }
+        val registry = M3uUrlRegistry(listOf(index))
+        // L'indice si rilegge e contiene ancora solo `uno`.
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val service = service(registry)
+        service.loadPendingRemoval()
+        service.prepare(forceRefresh = true)
+
+        val pending = service.pendingRemoval.value
+        assertNotNull("la proposta salvata resta visibile", pending)
+        assertEquals(listOf(due), pending!!.removed)
+        assertFalse("e non è 'sospetta' per colpa della copia", pending.suspect)
+        assertTrue("l2 resta nel catalogo", due in registry.playlists())
+        assertTrue(service.removedListUrls().isEmpty())
+    }
+
+    @Test
+    fun `un riavvio non trasforma una proposta in una lista fuori indice`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        val preferences = InMemoryPreferences()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val first = service(M3uUrlRegistry(listOf(index)))
+        first.prepare(forceRefresh = true)
+
+        // Due riavvii di fila, entrambi con l'indice ancora ridotto: la proposta
+        // non deve perdere la lista né diventare "fuori indice per scelta".
+        repeat(2) {
+            val registry = M3uUrlRegistry(listOf(index))
+            val restarted = service(registry)
+            restarted.loadPendingRemoval()
+            server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+            restarted.prepare(forceRefresh = true)
+
+            assertEquals("proposta ancora lì", listOf(due), restarted.pendingRemoval.value!!.removed)
+            assertEquals("l2 attiva", setOf(uno, due), registry.playlists().toSet())
+            assertTrue(restarted.removedListUrls().isEmpty())
+            val issues = M3uIssues.active(
+                stored = repository(registry, preferences).storedM3uSources(),
+                indexedUrls = restarted.indexedListUrls(),
+                indexError = restarted.indexError.value,
+                permanentErrors = restarted.permanentErrorRows(repository(registry, preferences).sources()),
+                confirmedRemovedUrls = restarted.removedListUrls(),
+            )
+            assertTrue(
+                "nessuna riga 'non presente nell'indice' per una lista in attesa",
+                issues.none { it.message.contains(M3uIssues.OUT_OF_INDEX_MESSAGE) },
+            )
+            assertNotNull(
+                "e la riga della proposta c'è",
+                issues.firstOrNull { it.key == IssueLog.KEY_REMOVALS },
+            )
+        }
+        assertEquals("niente confermato in nessun giro", emptyList<String>(), M3uRemovalStore(dir = directory).loadConfirmed().urls)
+    }
+
+    @Test
+    fun `la rilettura della conferma non spegne l'indice quando una voce non risponde`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        service.prepare(forceRefresh = true)
+        val shown = service.pendingRemoval.value!!
+
+        // La rilettura fallisce: non deve diventare "indice vuoto", né far
+        // sembrare che ogni lista sia sparita.
+        server.enqueue(MockResponse().setResponseCode(500))
+        val action = service.confirmRemoval(shown.fingerprint)
+
+        assertEquals(RemovalAction.Stale(RemovalAction.Stale.Reason.Unreadable), action)
+        // Una voce muta non è "indice vuoto": la proposta resta quella mostrata,
+        // senza l'avviso di indice corto e senza liste dichiarate sparite.
+        val pending = service.pendingRemoval.value!!
+        assertEquals(shown.removed, pending.removed)
+        assertFalse("nessun avviso di indice corto", pending.suspect)
+        assertEquals(listOf(uno, due), registry.playlists())
+        assertTrue(service.removedListUrls().isEmpty())
+    }
+
+    @Test
     fun `senza proposta la conferma non fa niente`() = runBlocking {
         val registry = M3uUrlRegistry(listOf(indexPath()))
         val service = service(registry)

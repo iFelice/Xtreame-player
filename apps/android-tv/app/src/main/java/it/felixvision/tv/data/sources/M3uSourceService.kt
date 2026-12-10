@@ -460,8 +460,14 @@ class M3uSourceService(
                 // Avviso "indice corto": la stessa diagnosi di [M3uIndexIntegrity]
                 // applicata all'elenco complessivo, così anche un indice svuotato
                 // per intero lo dice a chi deve confermare.
+                //
+                // Il confronto è fra l'indice letto e quello che la **copia**
+                // diceva contenere (senza le liste in attesa): se lo si facesse
+                // contro gli elenchi noti, che al riavvio possono essere una
+                // ricostruzione, il semplice riavvio farebbe apparire "corto" un
+                // indice che non è cambiato.
                 suspect = M3uIndexIntegrity.shrunk(
-                    previous = known.toList(),
+                    previous = snapshot?.entries?.values.orEmpty().flatten(),
                     current = current.toList(),
                     answered = true,
                 ),
@@ -483,14 +489,20 @@ class M3uSourceService(
         // Si salva solo un elenco non ambiguo: uno sospetto o incompleto non
         // diventa la copia di domani, e la voce in dubbio conserva le liste di
         // ieri (così la lettura successiva confronta ancora con quelle).
+        // La copia dell'indice serve a sapere **cosa l'indice conteneva**: tiene
+        // quello appena letto e, per le liste in attesa di conferma, anche loro
+        // (altrimenti al riavvio "conosciuto" perderebbe la lista sparita, e la
+        // proposta non potrebbe più essere ricostruita né confrontata). Non è un
+        // catalogo: le liste in attesa restano attive perché sono nei sorgenti,
+        // non perché stiano in questa copia.
         val mapping = resolutions.associate { resolution ->
             val previousForEntry = snapshot?.entries?.get(resolution.entry).orEmpty()
-            val value = if (resolution.entry in suspicious) {
+            val base = if (resolution.entry in suspicious) {
                 (previousForEntry + resolution.playlists).distinct()
             } else {
                 resolution.playlists
             }
-            resolution.entry to value
+            resolution.entry to (base + held).distinct()
         }.filterValues { it.isNotEmpty() }
         // Il contatore delle letture sospette serve solo a documentare quante
         // volte di fila lo stesso elenco corto è stato visto: non fa più scattare
@@ -726,36 +738,48 @@ class M3uSourceService(
     private suspend fun recheckIndex(entries: List<String>): Recheck {
         if (entries.isEmpty()) return Recheck.Unreadable
         val current = LinkedHashSet<String>()
-        var clean = false
+        // Il risultato vale come "quello che l'indice contiene" solo se **tutte**
+        // le voci hanno dato una risposta certa: una voce muta renderebbe
+        // "sparita" ogni sua lista.
+        var allCertain = true
         for (entry in entries) {
-            when (val fetched = client.fetchText(entry)) {
+            val outcome = when (val fetched = client.fetchText(entry)) {
                 is M3uTextResult.Success -> {
                     if (M3uIndex.looksLikePlaylist(fetched.text)) {
                         current += entry
-                        clean = true
+                        true
                     } else {
                         when (val index = M3uIndex.parse(fetched.text)) {
-                            is M3uIndexResult.Success -> {
-                                // Un indice troncato o con righe non valide ha
-                                // risposto, ma non è una risposta certa: da lì
+                            is M3uIndexResult.Success -> when {
+                                // Troncato o righe non valide: ha risposto, ma non
+                                // è una risposta certa. Le righe lette si tengono
+                                // (servono a capire cosa è cambiato), però da qui
                                 // non si toglie niente.
-                                if (index.complete && index.warning == null) {
+                                index.warning != null -> {
                                     current += index.urls
-                                    clean = true
+                                    false
+                                }
+                                // Indice completo; se è troncato per numero di
+                                // righe `complete` è falso: stessa cautela.
+                                else -> {
+                                    current += index.urls
+                                    index.complete
                                 }
                             }
                             is M3uIndexResult.Failure -> {
-                                if (index.reason.isDeliberatelyEmpty) {
-                                    clean = true
-                                }
+                                // Un indice leggibile e **certamente** vuoto è una
+                                // risposta: non aggiunge niente e vale come certa.
+                                index.reason.isDeliberatelyEmpty
                             }
                         }
                     }
                 }
-                is M3uTextResult.Failure -> Unit
+                // Rete giù per quella voce: non si sa cosa contiene.
+                is M3uTextResult.Failure -> false
             }
+            if (!outcome) allCertain = false
         }
-        return if (clean) Recheck.Read(current) else Recheck.Unreadable
+        return if (allCertain) Recheck.Read(current) else Recheck.Unreadable
     }
 
     /** Applica una proposta già verificata (dentro il mutex, dopo la rilettura). */
