@@ -527,6 +527,89 @@ indice` (due riavvii di fila), `una copia dell'indice che non contiene più la
 lista non fa sparire la proposta`, `la rilettura della conferma non spegne
 l'indice quando una voce non risponde`.
 
+### 6.10 «Aggiorna catalogo» e l'indice: cosa succede davvero (prova C3, build `d5f4e758`)
+
+Riportato: `l1`+`l2` riportate nell'indice e catalogo aggiornato (ok), poi `l2`
+tolta e proposta visibile (ok), riavvio con proposta pendente (ok), poi **`l3`
+aggiunta all'indice e `l3` non compare**, con il Log fermo su «Indice delle
+liste: Non raggiungibile (si usa la copia salvata)». Dal Mac indice, `l1`, `l2`,
+`l3` rispondono 200; `adb reverse` presente. Nel log del server, alle 16:51:10
+ci sono GET di `l1` e `l2` ma **non** dell'indice.
+
+**Fatti (dal codice).**
+
+1. «Aggiorna catalogo» chiama `refreshInternal(forceM3u = true)` →
+   `prepare(forceRefresh = true)`, e `forceRefresh` **salta solo il controllo
+   degli orari**: la richiesta dell'indice parte sempre. Non c'è nessuna
+   scorciatoia legata alla proposta pendente.
+2. Se la richiesta dell'indice **fallisce**, l'elenco delle liste non cambia:
+   `resolutions` per quella voce vale `answered = false`, `current` resta quello
+   della copia salvata, quindi `l3` non può comparire. La proposta resta perché
+   non c'è una lettura pulita. **Il comportamento osservato è esattamente quello
+   di un indice che non è stato letto.**
+3. `l1` e `l2` invece si scaricano lo stesso: sono richieste diverse (la copia
+   delle liste si aggiorna se è scaduta). Ecco perché nel log del server ci sono
+   `l1`/`l2` e non l'indice.
+4. Il vecchio difetto che rendeva il Log bugiardo: `_indexError` veniva scritto
+   **solo** quando c'era un problema e **mai azzerato** — la riga «non
+   raggiungibile» restava nel Log anche dopo letture riuscite, fino al riavvio.
+   Quindi quella riga, di per sé, non prova *quando* l'indice ha fallito: può
+   essere la traccia di un errore vecchio.
+5. Un'eccezione durante la risoluzione (`prepareM3u` la catturava con `false`)
+   lasciava il Log **muto**: l'utente premeva "Aggiorna catalogo" e non succedeva
+   niente, senza nessuna spiegazione.
+
+**Ipotesi, in ordine di verosimiglianza.**
+
+- **H1 — l'indice non è stato richiesto dall'app in quel momento.** Il 200 del
+  Mac prova il server e la porta dell'host, non il percorso
+  `emulatore → 10.0.2.2:8099`. Un `adb reverse tcp:8099 tcp:8099` è utile solo
+  se l'app usa `127.0.0.1`; con `10.0.2.2` serve il server sull'host in ascolto
+  (e il `10.0.2.2` è l'host *dell'emulatore*, non del Mac, se l'emulatore gira in
+  un'altra macchina/WSL/remoto). Se l'app non ha raggiunto l'indice, la GET non
+  compare nel log del server: è quello che si vede alle 16:51:10.
+- **H2 — la richiesta è partita e ha fallito prima di arrivare al server**
+  (timeout di connessione 10 s, connessione rifiutata, DNS). Stesso esito, stessa
+  assenza nel log; la differenza è che in questo caso l'errore è "fresco".
+- **H3 — l'indice ha risposto con un contenuto che non si può usare** (pagina
+  d'errore, corpo sbagliato, file troncato). Il server registrerebbe la GET: qui
+  **non** c'è, quindi per i fatti di questa prova H3 è improbabile — ma con il
+  vecchio messaggio sarebbe stata indistinguibile (diceva "non raggiungibile"
+  anche per il contenuto).
+
+**Cosa non è dimostrabile con i dati disponibili.** Se quella "Non
+raggiungibile" sia stata scritta alle 16:51:10 o sia una riga vecchia rimasta nel
+Log: il vecchio codice non la toccava più.
+
+**Correzione (`d81bba0b`).**
+
+- `_indexError` si **azzera** a ogni risoluzione; una riga invariata non si
+  riscrive (la data del problema non si sposta a ogni controllo dei 5 minuti);
+- il messaggio distingue **rete** (`Non raggiungibile: …`) da **contenuto**
+  (`Contenuto non valido: …` / i messaggi specifici dell'indice);
+- un'eccezione durante la risoluzione **non è più silenzio**: lascia una riga nel
+  Log (`Contenuto non letto: la richiesta delle liste non è andata a buon fine`).
+
+**Test di regressione:** `una rilettura riuscita toglie dal Log un'indice prima
+irraggiungibile`, `un indice che risponde ma non è un elenco dice guasto, non
+irraggiungibile`, `un indice irraggiungibile non riporta nemmeno le liste nuove
+del giorno dopo` (che è il caso `l3`), `l'indice riletto con un indirizzo nuovo
+fa comparire la lista solo se il contenuto è valido`.
+
+**Come provare H1/H2 sul campo, senza toccare dati.** Dopo un «Aggiorna
+catalogo», guardare in quest'ordine:
+
+1. **Log dell'app**: se la riga c'è ancora e ha una data **nuova**, la richiesta
+   è stata fatta e fallita adesso; se la riga è sparita, la lettura è riuscita e
+   `l3` deve comparire.
+2. **Log del server**, con i timestamp: una GET di `indice.txt` nello stesso
+   secondo dell'aggiornamento = H2/H3; nessuna GET = H1 (l'app non arriva al
+   server).
+3. **Dall'interno dell'emulatore**, non dal Mac:
+   `adb -s emulator-5554 shell "echo -e 'GET /indice.txt HTTP/1.0\r\n\r\n' | nc 10.0.2.2 8099 | head -3"`.
+   Se questo non risponde, l'indirizzo dell'indice nella build non è raggiungibile
+   dall'emulatore qualunque cosa faccia il Mac.
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
