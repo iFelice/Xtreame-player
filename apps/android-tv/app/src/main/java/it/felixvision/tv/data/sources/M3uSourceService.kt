@@ -13,6 +13,7 @@ import it.felixvision.tv.data.m3u.M3uFetchResult
 import it.felixvision.tv.data.m3u.M3uDirectListStore
 import it.felixvision.tv.data.m3u.M3uIndex
 import it.felixvision.tv.data.m3u.M3uIndexCache
+import it.felixvision.tv.data.m3u.M3uIndexFailure
 import it.felixvision.tv.data.m3u.M3uIndexIntegrity
 import it.felixvision.tv.data.m3u.M3uRemovalRules
 import it.felixvision.tv.data.m3u.M3uRemovalStore
