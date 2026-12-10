@@ -1058,7 +1058,7 @@ class M3uRemovalConfirmationTest {
 
         val error = service.indexError.value
         assertNotNull(error)
-        assertFalse("il messaggio non parla di rete", error!!.startsWith("Non raggiungibile:"))
+        assertFalse("il messaggio non parla di rete", error!!.contains("raggiungibile"))
         assertTrue(
             "dice che il contenuto non va bene",
             error.contains("righe non valide") || error.contains("Contenuto non valido"),
@@ -1092,7 +1092,7 @@ class M3uRemovalConfirmationTest {
         assertNotNull("e l'errore dell'indice è dichiarato", error)
         assertTrue(
             "con la rete giù il messaggio parla di rete",
-            error!!.startsWith("Non raggiungibile:"),
+            error!!.contains("non raggiungibile"),
         )
     }
 
@@ -1109,7 +1109,8 @@ class M3uRemovalConfirmationTest {
         seedIndex(uno, due)
         server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
         val registry = M3uUrlRegistry(listOf(index))
-        val service = service(registry)
+        // Cartella pulita: nessuna conferma lasciata dagli altri test.
+        val service = service(registry, dir = freshDir("letture-sovrapposte"))
         service.prepare(forceRefresh = true)
         assertEquals(null, service.indexError.value)
 
@@ -1134,6 +1135,28 @@ class M3uRemovalConfirmationTest {
         )
         assertEquals("la proposta resta", listOf(due), service.pendingRemoval.value!!.removed)
     }
+
+    @Test
+    fun `un indice mai letto in questa sessione dice l'errore, e spiega che serve un aggiornamento`() =
+        runBlocking {
+            val index = indexPath()
+            val uno = lista(1)
+            val due = lista(2)
+            seedIndex(uno, due)
+            server.enqueue(MockResponse().setResponseCode(500))
+            val registry = M3uUrlRegistry(listOf(index))
+            val service = service(registry, dir = freshDir("prima-lettura-giu"))
+            service.prepare(forceRefresh = true)
+
+            val error = service.indexError.value
+            assertNotNull("l'errore c'è: nessuna lettura riuscita in questa sessione", error)
+            assertTrue(
+                "e non promette una copia che non è stata verificata adesso",
+                error!!.contains("non riletta in questa sessione") ||
+                    error.contains("Aggiorna catalogo"),
+            )
+            assertEquals("le liste conosciute restano", setOf(uno, due), registry.playlists().toSet())
+        }
 
     @Test
     fun `senza proposta la conferma non fa niente`() = runBlocking {

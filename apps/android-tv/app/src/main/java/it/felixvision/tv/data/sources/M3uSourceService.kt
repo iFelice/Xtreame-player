@@ -236,6 +236,10 @@ class M3uSourceService(
     @Volatile
     private var indexAttempted: Boolean = false
 
+    /** Quando l'indice è stato letto con successo in questa sessione (0 = mai). */
+    @Volatile
+    private var lastResolvedAtMillis: Long = 0L
+
     /** Serializza le risoluzioni dell'indice: una alla volta, mai sovrapposte. */
     private val prepareMutex = Mutex()
 
@@ -423,10 +427,15 @@ class M3uSourceService(
                 message.contains("non è un testo valido") -> message
                 message.contains("supera i 64 KB") -> message
                 // La voce non ha risposto: è un problema di rete.
-                unreachable -> "Non raggiungibile: $message (si usa la copia salvata)"
+                // Nessuna lettura riuscita in questa sessione: la copia salvata
+                // è l'unica cosa che c'è, e va detto che non è stata verificata
+                // adesso (un "Aggiorna catalogo" è il modo per riprovare).
+                unreachable -> "Indice non raggiungibile: $message " +
+                    "(l'indice non è stato riletto in questa sessione; si usa la copia salvata)"
                 // Ha risposto, ma con qualcosa che non si può usare: il
                 // messaggio dice questo, senza mandare a cercare la rete.
-                else -> "Contenuto non valido: $message (si usa la copia salvata)"
+                else -> "Contenuto non valido: $message " +
+                    "(l'indice non è stato riletto in questa sessione; si usa la copia salvata)"
             }
         }
         // Una riga che non cambia non si riscrive: il controllo periodico è ogni
@@ -434,8 +443,20 @@ class M3uSourceService(
         //
         // Solo l'esito **più recente** conta: se nel frattempo è partita (e
         // finita) un'altra risoluzione, questa diagnosi è già vecchia.
-        if (stamp == resolveStamp && diagnosis != _indexError.value) {
-            _indexError.value = diagnosis
+        if (stamp == resolveStamp) {
+            // Una **rilettura** fallita dopo una lettura riuscita non cambia
+            // niente di quello che l'app mostra: le liste ci sono, sono fresche,
+            // e il controllo riproverà fra cinque minuti. Scrivere "non
+            // raggiungibile (si usa la copia salvata)" sarebbe falso — e
+            // resterebbe nel Log accanto a un catalogo appena aggiornato.
+            // L'errore si mostra solo quando non c'è ancora nessuna lettura
+            // riuscita in questa sessione.
+            val haveFreshRead = lastResolvedAtMillis > 0L
+            if (diagnosis != null && haveFreshRead) {
+                // niente: resta lo stato dell'ultima lettura riuscita
+            } else {
+                _indexError.value = diagnosis
+            }
         }
         rememberDirectLists(resolutions)
         // Lettura **pulita per forma**: ogni voce ha risposto e nessuna risposta
@@ -588,6 +609,7 @@ class M3uSourceService(
         // Da qui la proposta descrive **questa** lettura: una conferma che sta
         // già rileggendo l'indice deve sapere che è cambiato tutto.
         indexGeneration += 1
+        if (cleanRead) lastResolvedAtMillis = clock.nowMillis()
         val previous = registry.playlists()
         // Con una lettura pulita l'elenco scritto è esattamente quello letto
         // (le rimozioni in attesa restano fuori dall'indice **conosciuto** e
