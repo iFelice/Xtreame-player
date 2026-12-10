@@ -583,7 +583,47 @@ deve continuare a dire «verifica richiesta»: l'errore di rete non deve toglier
 all'utente una verifica che ha già fatto. Il caso «non verificata» resta per la
 proposta che l'app deve ricostruire senza aver letto niente.
 
-## 8. Cosa non si fa
+## 8. Prova della conferma (V7–V9), dopo `10fc32f7`
+
+Da fare **dopo** V3, senza cancellare la proposta e senza confermare niente se
+non negli ultimi due passi.
+
+**V7 — indice invariato: la conferma funziona.**
+Serve un momento in cui la rilettura è dovuta: premere *Aggiorna catalogo* (che
+ha appena letto, quindi entro 5 minuti non rilegge) **non** basta a provare la
+rilettura. Per vederla:
+
+1. lasciar passare la validità delle 5 minuti (o riavviare l'app: la proposta si
+   rilegge da disco e `FRESH_READ_MILLIS` non è più valido);
+2. aprire **Account › Liste M3U**, toccare *Conferma la rimozione* con l'indice
+   ancora su `l1`;
+3. esito atteso: riga «Fatto: 1 lista esce dal catalogo…», la lista va in **Non
+   più nell'indice**, `m3u_removals_pending.json` sparisce, `m3u_removed_lists.json`
+   compare.
+
+**V8 — rete giù alla conferma: non si applica.**
+Con una proposta **verificata** visibile:
+
+1. spegnere il server dell'indice (`Ctrl-C` su `python3 -m http.server 8099`);
+2. premere *Conferma la rimozione*;
+3. esito atteso: riga «Niente è cambiato: l'indice non è stato riletto…», le
+   liste restano attive, il riquadro resta, `m3u_removed_lists.json` **non
+   cambia**, e compare il pulsante *Riprova*;
+4. riaccendere il server, premere *Riprova* con l'indice ancora `l1`: la
+   rimozione si applica (una sola lettura, nessun nuovo aggiornamento).
+
+**V9 — indice cambiato: la conferma vecchia non vale più.**
+Con una proposta visibile su `l1`:
+
+1. riscrivere l'indice in modo che `l2` **torni** (`l1` + `l2`);
+2. premere *Conferma la rimozione*;
+3. esito atteso: riga «Niente è cambiato: una delle liste è di nuovo nell'indice…»,
+   nessuna lista esce dal catalogo, la proposta resta finché non si aggiorna il
+   catalogo.
+
+Da annotare nella tabella §5: per V7–V9 bastano le tre righe (esito, file, Log).
+
+## 9. Cosa non si fa
 
 - **Niente merge**, niente release, niente tag: la PR #116 resta in **bozza**.
 - **Niente installazione sulla TV fisica**: la prova è sull'emulatore `fvp-c3`.

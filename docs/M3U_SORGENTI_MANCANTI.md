@@ -427,6 +427,34 @@ indirizzi`, `un indice svuotato chiede conferma…` con l'asserzione che sia una
 domanda (servizio); `una proposta non verificabile si vede ma non si conferma`,
 `una conferma rifiutata resta spiegata a schermo` (pagina).
 
+### 6.8 Cosa fa la conferma, esattamente (dopo `10fc32f7`)
+
+La conferma di una rimozione **non** si limita a leggere l'impronta salvata:
+rilegge l'indice e applica solo se il contenuto attuale è ancora quello
+esaminato.
+
+| Passo | Cosa succede | Se non torna |
+|---|---|---|
+| 1 | La proposta salvata deve essere **verificata** e avere l'impronta mostrata | `Stale(UnverifiedLapse)` |
+| 2 | Se il catalogo è stato risolto entro `FRESH_READ_MILLIS` (5 min) si usa quella lettura, altrimenti **si rilegge l'indice** (una richiesta per voce configurata, fuori dal lock) | rete giù / risposta troncata / righe non valide ⇒ `Stale(Unreadable)` |
+| 3 | Una delle liste da togliere è ancora nell'indice riletto | `Stale(Returned)` |
+| 4 | `fingerprint(current + removed)` calcolato adesso ≠ impronta esaminata | `Stale(Changed)` |
+| 5 | Tutto torna: `Applied`. Le liste escono dal catalogo, la riga resta in "Non più nell'indice" | — |
+
+In **tutti** i casi di rifiuto la proposta resta salvata e visibile, le liste
+restano attive e niente viene scritto in `m3u_removed_lists.json`. Dopo un
+`Unreadable` la pagina offre **Riprova** (`reconfirmRemoval()`): una sola
+rilettura, nessun secondo giro di aggiornamento del catalogo.
+
+**Finestra residua.** Fra la rilettura del passo 2 e l'applicazione del passo 5
+non c'è nessuna attesa di rete: restano solo la scrittura dei due file e
+l'aggiornamento del registro (nessuna I/O di rete), perché la conferma tiene il
+mutex solo per quella parte. Un indice che cambia in quei millisecondi non viene
+visto; se cambia **dopo**, la lettura successiva riconcilia (le aggiunte
+rientrano da sole, le sparizioni tornano come proposta). Il caso "catalogo letto
+entro 5 minuti" è invece una finestra fino a 5 minuti, dichiarata: è la stessa
+istantanea su cui l'utente ha dato l'OK, quindi non c'è nulla di non visto.
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
