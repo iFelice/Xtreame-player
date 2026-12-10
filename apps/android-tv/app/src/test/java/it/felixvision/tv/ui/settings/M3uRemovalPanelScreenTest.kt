@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
@@ -195,7 +194,8 @@ class M3uRemovalPanelScreenTest {
         rule.onNodeWithTag("settings_m3u_removal_card").assertIsDisplayed()
         rule.onNodeWithTag("settings_m3u_removal_confirm").assertIsEnabled()
 
-        rule.onNodeWithTag("settings_m3u_removal_retry").performClick()
+        rule.onNodeWithTag("settings_m3u_removal_retry")
+            .performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertEquals("il riprova rilegge l'indice", 1, retried)
     }

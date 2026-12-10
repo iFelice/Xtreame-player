@@ -590,18 +590,24 @@ class M3uSourceService(
         val pending = withContext(io) { store.load() } ?: return RemovalAction.NothingPending
         // Una proposta senza lettura pulita non si conferma: non c'è un contenuto
         // esaminato a cui legare l'OK.
-        val lapsed = !M3uRemovalRules.confirmable(pending, fingerprint)
+        val canApply = M3uRemovalRules.confirmable(pending, fingerprint)
         // L'indice **riletto adesso**: la conferma vale solo se quello che si
         // toglie non c'è più in una risposta certa. Gratis se il catalogo è stato
         // appena aggiornato; altrimenti è una lettura vera, che può fallire.
-        val recheck = if (lapsed) null else recheckIndex()
+        val recheck = if (canApply) recheckIndex() else null
         return mutex.withLock {
             val current = withContext(io) { store.load() } ?: return@withLock RemovalAction.NothingPending
             // Se nel frattempo (rilettura compresa) la proposta è cambiata, la
             // conferma dell'anteprima vista non vale più: la proposta nuova resta.
             if (current != pending) return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Changed)
-            if (lapsed || !M3uRemovalRules.confirmable(current, fingerprint)) {
+            // Una proposta senza lettura pulita non è una domanda: non c'è un
+            // contenuto esaminato a cui legare l'OK.
+            if (!M3uRemovalRules.canConfirm(current)) {
                 return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.UnverifiedLapse)
+            }
+            // Impronta diversa da quella mostrata: l'anteprima non è più questa.
+            if (!M3uRemovalRules.matches(current, fingerprint)) {
+                return@withLock RemovalAction.Stale(RemovalAction.Stale.Reason.Changed)
             }
             when (recheck) {
                 // Non si toglie niente se non si è potuta verificare adesso la

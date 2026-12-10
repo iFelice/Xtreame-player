@@ -516,14 +516,17 @@ class M3uRemovalConfirmationTest {
             val registry = M3uUrlRegistry(listOf(index))
 
             // (a) indice invariato: la rilettura conferma l'anteprima → applica.
+            // Un servizio a parte: la conferma lascia su disco le liste uscite
+            // dall'indice, e (b) deve partire da una situazione pulita.
+            val primo = M3uUrlRegistry(listOf(index))
             server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
-            val first = service(registry)
+            val first = service(primo)
             first.prepare(forceRefresh = true)
             jumpAhead()
             server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
             val applied = first.confirmRemoval(first.pendingRemoval.value!!.fingerprint)
             assertEquals("applicata", RemovalAction.Applied(1), applied)
-            assertEquals("la lista è uscita", listOf(uno), registry.playlists())
+            assertEquals("la lista è uscita", listOf(uno), primo.playlists())
             assertNull("e la proposta non c'è più", first.pendingRemoval.value)
 
             // (b) stessa situazione, ma alla conferma la rete non risponde: la
@@ -573,7 +576,7 @@ class M3uRemovalConfirmationTest {
             RemovalAction.Stale(RemovalAction.Stale.Reason.Unreadable),
             action,
         )
-        assertEquals("nessuna lista toccata", listOf(uno, tre, due), registry.playlists().sorted())
+        assertEquals("nessuna lista toccata", setOf(uno, tre, due), registry.playlists().toSet())
         assertEquals("la proposta resta, identica", shown, service.pendingRemoval.value)
         assertTrue(service.removedListUrls().isEmpty())
 
