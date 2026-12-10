@@ -631,7 +631,25 @@ Con una proposta appena nata:
 Da annotare nella tabella §5: per V7–V10 bastano le righe (esito a schermo,
 file, Log) più la riga del server che mostra la richiesta di rilettura.
 
-## 9. Cosa non si fa
+## 9. Ripresa dopo riavvio (V11)
+
+Serve a coprire il caso riportato in §7 e corretto in `285cd82e`: proposta in
+attesa, spegnimento, riapertura con l'indice **ancora ridotto**.
+
+1. arrivare a una proposta **verificata** con l'indice su `l1` e `l1`+`l2`
+   attive (V2), senza confermare;
+2. chiudere l'app (o spegnere l'emulatore), riaccendere, riaprire;
+3. esito atteso: riquadro «Liste sparite dall'indice: verifica richiesta» con la
+   data **originale**, `l2` ancora attiva, `m3u_removals_pending.json` ancora
+   presente, nessuna riga «non presente nell'indice» per `l2`, nessun
+   `m3u_removed_lists.json`;
+4. ripetere una seconda volta (due riavvii): stesso esito;
+5. solo allora, se si vuole, proseguire con V7.
+
+Da annotare: data della verifica invariata, file presenti, Log senza «non
+presente nell'indice» per la lista in attesa.
+
+## 10. Cosa non si fa
 
 - **Niente merge**, niente release, niente tag: la PR #116 resta in **bozza**.
 - **Niente installazione sulla TV fisica**: la prova è sull'emulatore `fvp-c3`.

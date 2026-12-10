@@ -471,6 +471,62 @@ coerente con l'impronta esaminata, e senza un OK esplicito dell'utente**.
 Ridurre la finestra a zero richiederebbe un indice con versione/ETag e una
 condizione di scrittura lato server: fuori dal perimetro di questa funzione.
 
+### 6.9 Proposta persa dopo un riavvio (riprodotto in C3 su emulatore)
+
+**Sintomo riportato.** Prima dello spegnimento: indice con la sola `l1`, `l1` e
+`l2` attive, riga `removals` nel Log, `m3u_removals_pending.json` presente.
+Dopo il riavvio e l'aggiornamento con `install -r` (nessun `pm clear`): Liste M3U
+con la sola `l1`, nessun riquadro, Log con «Lista M3U: non presente nell'indice»,
+`m3u_removals_pending.json` sparito, `m3u_removed_lists.json` assente.
+
+**Cosa è certo (fatti, riprodotti nei test).**
+
+1. Al riavvio il registro delle liste è in memoria e riparte vuoto: l'unica
+   memoria è `m3u_index.json` (la copia dell'indice) più i file delle liste.
+2. La copia veniva scritta con l'elenco **letto dall'indice**, senza le liste in
+   attesa. Con l'indice ancora ridotto la copia conteneva solo `l1`.
+3. Al primo aggiornamento dopo il riavvio, quindi, `known` (= registro + copia)
+   conteneva solo `l1`: `removed(known, current)` risultava vuoto e `prepare`
+   scriveva una proposta vuota — **cioè cancellava** `m3u_removals_pending.json`.
+   La cancellazione avviene dentro `prepare`, non serve nessuna conferma: è
+   `save(Pending())`, che elimina il file.
+4. `l2` restava nella riga delle sorgenti (la riga non si cancella mai) ma fuori
+   dall'indice: il Log la segnalava con «non presente nell'indice». Nessuna
+   traccia in `m3u_removed_lists.json` — e infatti l'ipotesi "è stata confermata
+   senza volerlo" è **falsa**: una conferma scrive quel file.
+5. Secondo difetto, stesso riavvio: `suspect` si calcolava confrontando l'indice
+   letto con gli elenchi noti, che al riavvio sono una ricostruzione; un indice
+   invariato poteva risultare "molto più corto del solito".
+6. Terzo difetto, sulla rilettura della conferma: una voce che non rispondeva
+   veniva saltata, e il risultato era "l'indice contiene solo quello che ha
+   risposto" — con una voce muta, un indice da due liste diventava "vuoto" e ogni
+   lista risultava sparita.
+
+**Correzione (`1cb21d09`, `285cd82e`).**
+
+- la copia dell'indice si scrive con l'elenco letto **più le liste in attesa**
+  (è una fotografia di cosa l'indice conteneva, non il catalogo: le liste in
+  attesa restano attive perché sono nei sorgenti);
+- la proposta salvata entra fra le liste **conosciute** (una copia scritta da una
+  versione precedente non può quindi farla sparire);
+- con una lettura **non pulita** la proposta resta esatta com'era: solo una
+  lettura pulita può dire che una lista è tornata;
+- `suspect` confronta la copia con l'indice letto;
+- la rilettura della conferma è certa solo se **tutte** le voci hanno risposto.
+
+**Cosa non è dimostrabile dai dati disponibili (ipotesi).** Il primo
+`prepare()` dopo il riavvio ha incontrato una lettura pulita o no: nei due casi
+la proposta spariva comunque (per il filtro su `current` nel ramo non pulito),
+quindi non serve saperlo per la diagnosi. Resta possibile che l'emulatore avesse
+anche una copia dell'indice scritta *prima* che la proposta nascesse: è
+esattamente il caso coperto dal primo test di regressione.
+
+**Test di regressione:** `una proposta in attesa sopravvive a un riavvio chiuso e
+non perde la lista`, `un riavvio non trasforma una proposta in una lista fuori
+indice` (due riavvii di fila), `una copia dell'indice che non contiene più la
+lista non fa sparire la proposta`, `la rilettura della conferma non spegne
+l'indice quando una voce non risponde`.
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
