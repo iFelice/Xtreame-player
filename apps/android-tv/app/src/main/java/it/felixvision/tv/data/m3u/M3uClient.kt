@@ -98,30 +98,7 @@ class M3uClient(
             .header("Accept", "application/x-mpegurl, audio/mpegurl, text/plain, */*")
             .build()
         try {
-            http.newCall(request).execute().use { response ->
-                when {
-                    response.code == 404 -> return@withContext M3uTextResult.Failure(
-                        M3uFetchResult.Failure(M3uFetchFailure.NOT_FOUND),
-                    )
-                    response.code == 429 -> return@withContext M3uTextResult.Failure(
-                        M3uFetchResult.Failure(M3uFetchFailure.RATE_LIMITED),
-                    )
-                    !response.isSuccessful -> return@withContext M3uTextResult.Failure(
-                        M3uFetchResult.Failure(M3uFetchFailure.SERVER_ERROR, detail = response.code.toString()),
-                    )
-                }
-                val body = response.body
-                if (body.contentLength() > M3uParser.MAX_PLAYLIST_BYTES) {
-                    return@withContext M3uTextResult.Failure(
-                        M3uFetchResult.Failure(M3uFetchFailure.TOO_LARGE),
-                    )
-                }
-                val bytes = readLimited(body.byteStream())
-                    ?: return@withContext M3uTextResult.Failure(
-                        M3uFetchResult.Failure(M3uFetchFailure.TOO_LARGE),
-                    )
-                M3uTextResult.Success(M3uParser.decode(bytes))
-            }
+            attempt(request)
         } catch (timeout: InterruptedIOException) {
             AppLog.warn("Indice M3U: lettura scaduta (${timeout.javaClass.simpleName})")
             M3uTextResult.Failure(M3uFetchResult.Failure(M3uFetchFailure.TIMEOUT))
@@ -136,6 +113,78 @@ class M3uClient(
             )
             M3uTextResult.Failure(M3uFetchResult.Failure(M3uFetchFailure.UNREACHABLE))
         }
+    }
+
+    /**
+     * Una richiesta, con **un solo** secondo tentativo quando la connessione
+     * arriva dal pool già chiusa dall'altra parte.
+     *
+     * `retryOnConnectionFailure(false)` è voluto (un errore del server deve
+     * arrivare subito all'interfaccia), ma una connessione keep-alive che
+     * l'altra parte ha chiuso — l'inoltro `adb reverse` che si riapre, il server
+     * mock riavviato, un proxy che chiude dopo poco — produce "connection reset"
+     * o "unexpected end of stream" **prima** che la richiesta arrivi al server.
+     * Dal lato del server non si vede nessun GET e l'app direbbe "lista non
+     * raggiungibile" pur essendo tutto raggiungibile.
+     *
+     * Non si ritenta su "connection refused" (nessuno ascolta: ritentare non
+     * cambierebbe niente) né sugli errori del server.
+     */
+    private fun attempt(request: Request): M3uTextResult {
+        var lastError: IOException? = null
+        for (tentativo in 1..2) {
+            try {
+                http.newCall(request).execute().use { response -> return map(response) }
+            } catch (error: IOException) {
+                lastError = error
+                if (tentativo == 1 && isStaleConnection(error)) {
+                    AppLog.warn(
+                        "Indice M3U: connessione già chiusa (${error.javaClass.simpleName}: " +
+                            "${error.message}), un secondo tentativo",
+                    )
+                    continue
+                }
+                throw error
+            }
+        }
+        throw lastError ?: IOException("nessuna risposta")
+    }
+
+    /** Esito di una risposta HTTP, senza eccezioni per i codici d'errore. */
+    private fun map(response: okhttp3.Response): M3uTextResult = when {
+        response.code == 404 -> M3uTextResult.Failure(
+            M3uFetchResult.Failure(M3uFetchFailure.NOT_FOUND),
+        )
+        response.code == 429 -> M3uTextResult.Failure(
+            M3uFetchResult.Failure(M3uFetchFailure.RATE_LIMITED),
+        )
+        !response.isSuccessful -> M3uTextResult.Failure(
+            M3uFetchResult.Failure(M3uFetchFailure.SERVER_ERROR, detail = response.code.toString()),
+        )
+        else -> {
+            val body = response.body
+            if (body.contentLength() > M3uParser.MAX_PLAYLIST_BYTES) {
+                M3uTextResult.Failure(M3uFetchResult.Failure(M3uFetchFailure.TOO_LARGE))
+            } else {
+                val bytes = readLimited(body.byteStream())
+                if (bytes == null) {
+                    M3uTextResult.Failure(M3uFetchResult.Failure(M3uFetchFailure.TOO_LARGE))
+                } else {
+                    M3uTextResult.Success(M3uParser.decode(bytes))
+                }
+            }
+        }
+    }
+
+    /**
+     * La connessione è stata chiusa dall'altra parte (o era già chiusa) prima di
+     * una risposta: è il caso in cui vale la pena riaprirla. "Connection refused"
+     * no: lì non ascolta nessuno, e dirlo subito è più utile.
+     */
+    private fun isStaleConnection(error: IOException): Boolean {
+        if (error is java.net.SocketException || error is java.io.EOFException) return true
+        val text = error.message.orEmpty().lowercase()
+        return STALE_CONNECTION_MARKERS.any { text.contains(it) }
     }
 
     /** Legge al massimo un byte oltre il limite, per accorgersi del superamento. */
@@ -155,5 +204,14 @@ class M3uClient(
 
     private companion object {
         const val READ_BUFFER_BYTES = 16 * 1024
+
+        /** Sottostringhe con cui OkHttp descrive una connessione tenuta viva e chiusa. */
+        val STALE_CONNECTION_MARKERS = listOf(
+            "unexpected end of stream",
+            "connection reset",
+            "broken pipe",
+            "connection shut down",
+            "stream was reset",
+        )
     }
 }
