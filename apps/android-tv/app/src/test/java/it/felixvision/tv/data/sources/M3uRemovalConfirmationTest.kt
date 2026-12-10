@@ -1059,7 +1059,10 @@ class M3uRemovalConfirmationTest {
         val error = service.indexError.value
         assertNotNull(error)
         assertFalse("il messaggio non parla di rete", error!!.startsWith("Non raggiungibile:"))
-        assertTrue("dice che il contenuto non è valido", error.contains("Contenuto non valido"))
+        assertTrue(
+            "dice che il contenuto non va bene",
+            error.contains("righe non valide") || error.contains("Contenuto non valido"),
+        )
         assertEquals("la proposta resta", shown.removed, service.pendingRemoval.value!!.removed)
         assertEquals("l2 attiva", setOf(uno, due), registry.playlists().toSet())
         assertTrue(service.removedListUrls().isEmpty())

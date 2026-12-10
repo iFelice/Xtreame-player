@@ -401,9 +401,10 @@ class M3uSourceService(
                 message.contains("righe non valide") -> message
                 message.contains("non è un testo valido") -> message
                 message.contains("supera i 64 KB") -> message
-                // La voce ha risposto: il problema è il contenuto, non la rete.
-                // Dire "non raggiungibile" manda a cercare un guasto che non c'è.
+                // La voce non ha risposto: è un problema di rete.
                 unreachable -> "Non raggiungibile: $message (si usa la copia salvata)"
+                // Ha risposto, ma con qualcosa che non si può usare: il
+                // messaggio dice questo, senza mandare a cercare la rete.
                 else -> "Contenuto non valido: $message (si usa la copia salvata)"
             }
         }
