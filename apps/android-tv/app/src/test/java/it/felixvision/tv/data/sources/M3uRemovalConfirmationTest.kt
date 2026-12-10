@@ -1185,6 +1185,58 @@ class M3uRemovalConfirmationTest {
         }
 
     @Test
+    fun `la lettura dell'indice lascia una riga di log (voci, liste lette, esito)`() = runBlocking {
+        // Sull'AVD non si vedeva **nessuna** riga sulle liste M3U: una rilettura
+        // che non cambiava la pagina poteva essere "non partita", "fallita" o
+        // "letta uguale", indistinguibili. Una riga per risoluzione le separa.
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno)
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry, dir = freshDir("log-risoluzione"))
+
+        it.felixvision.tv.core.AppLog.capture()
+        try {
+            server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno, due)))
+            service.prepare(forceRefresh = true)
+            val letto = it.felixvision.tv.core.AppLog.captured().filter { it.startsWith("Indice M3U") }
+            assertEquals("una riga per la risoluzione", 1, letto.size)
+            assertTrue(
+                "dice quante voci e quante liste: ${letto.first()}",
+                letto.first().contains("voci=1 lette=2"),
+            )
+            assertTrue("dice che è andata bene", letto.first().contains("pulita=true"))
+
+            // Indice giù: la riga dice il motivo, non solo "non raggiungibile".
+            server.enqueue(MockResponse().setResponseCode(500))
+            service.prepare(forceRefresh = true)
+            val ultima = it.felixvision.tv.core.AppLog.captured()
+                .filter { it.startsWith("Indice M3U") }
+                .last()
+            assertTrue("la lettura fallita si vede: $ultima", ultima.contains("diagnosi="))
+            assertTrue(
+                "e non è una lettura pulita",
+                ultima.contains("pulita=false"),
+            )
+
+            // Rilettura di una conferma: riga dedicata, con l'esito.
+            server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno, due)))
+            service.prepare(forceRefresh = true)
+            server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+            service.confirmRemoval(service.pendingRemoval.value!!.fingerprint)
+            assertTrue(
+                "la rilettura della conferma si vede",
+                it.felixvision.tv.core.AppLog.captured().any {
+                    it.startsWith("Indice M3U: rilettura") && it.contains("riuscita")
+                },
+            )
+        } finally {
+            it.felixvision.tv.core.AppLog.release()
+        }
+    }
+
+    @Test
     fun `un rifiuto per rilettura fallita dice il motivo (rete, troncato, contenuto)`() = runBlocking {
         val index = indexPath()
         val uno = lista(1)

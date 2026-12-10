@@ -1,5 +1,6 @@
 package it.felixvision.tv.data.m3u
 
+import it.felixvision.tv.core.AppLog
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -122,8 +123,17 @@ class M3uClient(
                 M3uTextResult.Success(M3uParser.decode(bytes))
             }
         } catch (timeout: InterruptedIOException) {
+            AppLog.w("Indice M3U: lettura scaduta (${timeout.javaClass.simpleName})")
             M3uTextResult.Failure(M3uFetchResult.Failure(M3uFetchFailure.TIMEOUT))
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            // Il messaggio dell'eccezione distingue i casi che l'utente vede uguali:
+            // "Connection refused" (nessuno ascolta su 127.0.0.1:8099, quindi
+            // l'inoltro manca), "unexpected end of stream" (la risposta si è
+            // chiusa a metà), "failed to connect to /127.0.0.1" (nessuna rotta).
+            // Senza questa riga una rilettura fallita non lasciava traccia.
+            AppLog.w(
+                "Indice M3U: lettura fallita (${error.javaClass.simpleName}: ${error.message})",
+            )
             M3uTextResult.Failure(M3uFetchResult.Failure(M3uFetchFailure.UNREACHABLE))
         }
     }

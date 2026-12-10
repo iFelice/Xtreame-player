@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import it.felixvision.tv.AppContainer
 import it.felixvision.tv.BuildConfig
+import it.felixvision.tv.core.AppLog
 import it.felixvision.tv.data.backup.BackupRelayApi
 import it.felixvision.tv.data.backup.BackupRepository
 import it.felixvision.tv.data.pairing.ApiResult
@@ -800,11 +801,22 @@ class SettingsViewModel(
             // La conferma rilegge l'indice prima di applicare: se non ci riesce
             // (o se è cambiato) non toglie niente e conserva la proposta. La
             // spiegazione mostrata dipende dal motivo, non da un "non si sa".
-            // Il motivo tecnico della rilettura fallita (rete, contenuto, …) non si
-        // mostra come messaggio generico: serve nella riga del Log.
-        val action = runCatching {
+            val action = runCatching {
                 container.m3uSourceService.confirmRemoval(fingerprint)
-            }.getOrElse { RemovalAction.Unavailable(it.message.orEmpty()) }
+            }.getOrElse {
+                AppLog.w("Rimozione: la conferma non è finita", it)
+                RemovalAction.Unavailable(it.message.orEmpty())
+            }
+            // Una riga per ogni conferma: esito e motivo tecnico della rilettura.
+            // Sull'apparecchio il Log non diceva niente delle liste M3U, quindi
+            // una rilettura fallita non lasciava traccia (e "Lista non
+            // raggiungibile" non si poteva distinguere da un indice raggiunto e
+            // troppo corto).
+            AppLog.info(
+                "Rimozione: ${removalActionText(action)}" +
+                    (container.m3uSourceService.lastRecheckProblem?.let { " — $it" } ?: "") +
+                    " — indice: " + container.m3uSourceService.entriesForLog(),
+            )
             if (action is RemovalAction.Applied) {
                 container.sourceRepository.notifyChanged()
             }

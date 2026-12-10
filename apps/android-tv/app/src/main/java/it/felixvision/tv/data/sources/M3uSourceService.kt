@@ -1,5 +1,6 @@
 package it.felixvision.tv.data.sources
 
+import it.felixvision.tv.core.AppLog
 import it.felixvision.tv.core.Clock
 import it.felixvision.tv.core.SystemClock
 import it.felixvision.tv.data.catalog.Catalog
@@ -265,6 +266,21 @@ class M3uSourceService(
     var lastRecheckProblem: String? = null
         private set
 
+    /**
+     * Descrizione delle voci configurate per il log: solo schema e nome del file,
+     * mai host o parametri (le credenziali viaggiano in query string). Serve a
+     * riconoscere "una voce sola, quella giusta" da "due voci, una muta".
+     */
+    fun entriesForLog(): String {
+        val entries = registry.entries()
+        if (entries.isEmpty()) return "nessuna voce"
+        return entries.mapIndexed { index, entry ->
+            val safe = Sources.fileNameOf(entry)
+            val host = runCatching { java.net.URI(entry).scheme }.getOrNull() ?: "?"
+            "v${index + 1}=$host/$safe"
+        }.joinToString(", ")
+    }
+
     /** Serializza le risoluzioni dell'indice: una alla volta, mai sovrapposte. */
     private val prepareMutex = Mutex()
 
@@ -382,6 +398,13 @@ class M3uSourceService(
             // registro o dalla copia, e una lista **confermata fuori indice**
             // deve restare fuori. Le altre non si toccano: non sono "uscite
             // dall'indice", sono solo non ancora risolte in questa sessione.
+            //
+            // Nel log, perché dalla schermata è indistinguibile da una lettura
+            // che è andata male: in tutti e due i casi la pagina non cambia.
+            AppLog.info(
+                "Indice M3U: nessuna lettura (forceRefresh=$forceRefresh dovuta=$due " +
+                    "necessaria=$mustResolve copia=${snapshot?.fetchedAtMillis ?: 0L})",
+            )
             return syncConfirmedRemovals()
         }
         indexAttempted = true
@@ -466,6 +489,15 @@ class M3uSourceService(
         if (stamp == resolveStamp) {
             _indexError.value = diagnosis
         }
+        // Traccia della risoluzione: fino a qui l'app non scriveva **niente** sulle
+        // liste M3U in logcat, quindi una rilettura che non arrivava (o che
+        // arrivava senza liste) non si poteva osservare dall'esterno. Una riga per
+        // risoluzione, senza indirizzi: voci, liste lette, esito e motivo.
+        AppLog.info(
+            "Indice M3U: voci=${entries.size} lette=${current.size} " +
+                "pulita=$cleanRead sospetta=${suspicious.isNotEmpty()} " +
+                (diagnosis?.let { "diagnosi=$it" } ?: "diagnosi=nessuna"),
+        )
         rememberDirectLists(resolutions)
         // Lettura **pulita per forma**: ogni voce ha risposto e nessuna risposta
         // era troncata o con righe non valide. Solo in quel caso si può parlare
@@ -886,6 +918,10 @@ class M3uSourceService(
         // Il motivo per cui la rilettura non vale: senza, un rifiuto è un "no"
         // senza spiegazione (rete? contenuto? indice troppo grande?).
         lastRecheckProblem = if (allCertain) null else problem
+        AppLog.info(
+            "Indice M3U: rilettura voci=${entries.size} " +
+                (if (allCertain) "riuscita" else "fallita: $problem"),
+        )
         return if (allCertain) Recheck.Read(current) else Recheck.Unreadable
     }
 
