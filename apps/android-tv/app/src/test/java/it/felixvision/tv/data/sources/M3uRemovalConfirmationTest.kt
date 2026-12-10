@@ -1106,11 +1106,20 @@ class M3uRemovalConfirmationTest {
         val uno = lista(1)
         val due = lista(2)
         val tre = lista(3)
-        seedIndex(uno, due)
+        // Cartella pulita (nessuna conferma lasciata dagli altri test) ma con la
+        // copia dell'indice: `due` è una lista conosciuta che l'indice non elenca.
+        val dir = freshDir("letture-sovrapposte")
+        withContext(Dispatchers.IO) {
+            M3uIndexCache(cacheDir = dir).save(
+                M3uIndexCache.Snapshot(
+                    fetchedAtMillis = 0L,
+                    entries = mapOf(index to listOf(uno, due)),
+                ),
+            )
+        }
         server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
         val registry = M3uUrlRegistry(listOf(index))
-        // Cartella pulita: nessuna conferma lasciata dagli altri test.
-        val service = service(registry, dir = freshDir("letture-sovrapposte"))
+        val service = service(registry, dir = dir)
         service.prepare(forceRefresh = true)
         assertEquals(null, service.indexError.value)
 
