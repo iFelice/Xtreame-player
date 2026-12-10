@@ -683,6 +683,87 @@ lascia la riga nel Log` (letture sovrapposte), `un indice mai letto in questa
 sessione dice l'errore, e spiega che serve un aggiornamento`, più i quattro di
 §6.10.
 
+### 6.12 Riprova e conferma che dicono solo «non riletto» (build `1be3c60b`)
+
+Riportato (build `1be3c60b`, app su `http://127.0.0.1:8099` con `adb reverse`):
+
+1. server 8099 fermo + *Conferma la rimozione* → rifiuto corretto, `l2` attiva;
+2. server riacceso + *Riprova* → «Verifica rifatta… serve una nuova conferma»,
+   **ma il focus si sposta sul menu Impostazioni**;
+3. `l2` riaggiunta all'indice (senza aggiornare il catalogo) + *Conferma la
+   rimozione* → di nuovo «l'indice non è stato riletto», `l2` non rimossa;
+4. dal Mac l'indice risponde 200 e `adb reverse` elenca `tcp:8099`.
+
+**Fatti (dal codice).**
+
+1. *Conferma* e *Riprova* rileggono l'indice con `recheckIndex(entries)`, dove
+   `entries` è quello che l'utente ha configurato: **una richiesta per voce**,
+   con timeout di connessione 10 s e di lettura 20 s (`HttpClientFactory`),
+   `retryOnConnectionFailure(false)`.
+2. Il risultato vale come "quello che l'indice contiene" solo se **tutte** le voci
+   hanno dato una risposta certa. Una voce che non risponde, una risposta
+   troncata/righe non valide, un contenuto inutilizzabile o un indice oltre i 64
+   KB annullano la rilettura. In quel caso la proposta resta e non si applica
+   niente: è il comportamento voluto.
+3. Il messaggio era **lo stesso per tutti i casi**: «Niente è cambiato: l'indice
+   non è stato riletto…». Rete assente, risposta incompleta e contenuto sbagliato
+   erano indistinguibili. Era il difetto principale per la diagnosi.
+4. `recheckIndex` all'epoca **non** toccava lo stato dell'indice: una rilettura
+   fallita non lasciava la riga «Indice delle liste» nel Log (quella la scrive
+   solo `prepare`). Quindi in questo scenario il Log non poteva aiutare.
+5. *Focus*: «Riprova» è un `FvpPrimaryButton` **condizionale** — compare solo con
+   `notice == UNREADABLE`. Quando la rilettura riesce, l'esito cambia `notice` e
+   il pulsante **sparisce mentre ha il focus**; Compose lo sposta al primo
+   elemento a fuoco della schermata, che nella pagina Impostazioni è la voce del
+   menu. Non è un caso di "riprova che ha ricaricato la pagina": è il pulsante
+   premuto che si smonta.
+
+**Ipotesi sullo scenario 3 (rilettura fallita con il server acceso).**
+
+- **H-R1: l'inoltro `adb reverse` non era attivo per quella richiesta.** L'app usa
+  `127.0.0.1:8099`: la connessione la fa l'emulatore verso sé stesso e la inoltra
+  `adb`. Se l'inoltro cade (o non è attivo per quell'utente/serial), la richiesta
+  non arriva **mai** al server: connessione rifiutata, nessuna riga nel log del
+  server, e `adb reverse --list` può già mostrare la voce (l'elenco dice che è
+  registrato, non che il tunnel è vivo).
+- **H-R2: connessione appesa.** Timeout di 10 s: la conferma "torna" dopo 10 s con
+  il rifiuto. Se la risposta è arrivata subito, non è questa.
+- **H-R3: una seconda voce configurata** in `FVP_M3U_URL` che non risponde: la
+  rilettura è annullata anche se l'indice buono ha risposto. La build usa una sola
+  voce, ma il conflitto con `FVP_M3U_URL` alla compilazione è una cosa da
+  verificare (una virgola in più crea una seconda voce che non risponde mai).
+- **H-R4: risposta incompleta o contenuto inutilizzabile.** Richiederebbe una GET
+  nel log del server; con il file attuale (due righe) è improbabile.
+
+**Correzione (`cc19d122`, `f8b20407`).**
+
+- `M3uSourceService.lastRecheckProblem`: la rilettura registra **perché** non è
+  valida (messaggio di rete, `… sembra incompleto` per un troncato, `… contiene
+  righe non valide`, `… supera i 64 KB`, `nessun indirizzo configurato`). Si
+  azzera a ogni rilettura riuscita.
+- Il rifiuto lo mostra fra parentesi: «Niente è cambiato: l'indice non è stato
+  riletto, quindi la lista non esce dal catalogo. Le liste restano attive; riprova
+  quando l'indice risponde. (*motivo*)».
+- *Focus*: il riquadro tiene un `FocusRequester` sul pulsante di conferma e
+  ricorda se il focus era dentro il riquadro. Quando «Riprova» sparisce, il focus
+  torna su *Conferma la rimozione* (non sul menu).
+
+**Test:** `un rifiuto per rilettura fallita dice il motivo (rete, troncato,
+contenuto)` (quattro casi: 500, risposta troncata, HTML, rilettura buona che
+azzera) e `dopo un esito riuscito il riquadro resta e offre ancora la conferma`.
+
+**Prove che servono per lo scenario 3** (nessun dato da toccare):
+
+1. **Log del server** con timestamp **e** un handler che stampi anche le
+   disconnessioni: nessuna GET = H-R1/H-R2 (il problema è prima del server);
+   GET con corpo strano = H-R3/H-R4.
+2. **`adb reverse --list`** subito **prima** e **dopo** il tocco: se la voce
+   sparisce o cambia, l'inoltro è caduto durante l'azione.
+3. **Cronometro**: se il rifiuto arriva dopo ~10 s (o ~20 s) è H-R2; se arriva
+   subito con il server acceso e nessuna GET, è H-R1.
+4. Dalla prossima build, il **motivo fra parentesi** dice già quale dei quattro
+   casi è: è la prova più economica.
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
