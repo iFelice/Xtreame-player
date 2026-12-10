@@ -1085,7 +1085,12 @@ class M3uRemovalConfirmationTest {
 
         assertEquals("proposta identica", shown, service.pendingRemoval.value)
         assertEquals("catalogo invariato", setOf(uno, due), registry.playlists().toSet())
-        assertNotNull("e l'errore dell'indice è dichiarato", service.indexError.value)
+        val error = service.indexError.value
+        assertNotNull("e l'errore dell'indice è dichiarato", error)
+        assertTrue(
+            "con la rete giù il messaggio parla di rete",
+            error!!.startsWith("Non raggiungibile:"),
+        )
     }
 
     @Test

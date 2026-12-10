@@ -390,6 +390,10 @@ class M3uSourceService(
         // quando c'era un problema, quindi la riga restava nel Log anche dopo
         // letture riuscite, fino al riavvio — e l'app diceva "non raggiungibile"
         // mentre l'indice rispondeva.
+        // Una voce che ha risposto con un contenuto inutilizzabile non è
+        // "irraggiungibile": il messaggio lo dice, perché altrimenti si cerca un
+        // guasto di rete che non c'è (il server ha risposto 200).
+        val unreachable = resolutions.any { it.error != null && it.errorWasNetwork }
         val diagnosis = resolutions.mapNotNull { it.error ?: it.warning }.firstOrNull()?.let { message ->
             when {
                 message == M3uIndexIntegrity.SHRUNK_MESSAGE -> message
@@ -399,8 +403,8 @@ class M3uSourceService(
                 message.contains("supera i 64 KB") -> message
                 // La voce ha risposto: il problema è il contenuto, non la rete.
                 // Dire "non raggiungibile" manda a cercare un guasto che non c'è.
-                resolutions.all { it.answered } -> "Contenuto non valido: $message (si usa la copia salvata)"
-                else -> "Non raggiungibile: $message (si usa la copia salvata)"
+                unreachable -> "Non raggiungibile: $message (si usa la copia salvata)"
+                else -> "Contenuto non valido: $message (si usa la copia salvata)"
             }
         }
         // Una riga che non cambia non si riscrive: il controllo periodico è ogni
@@ -1238,6 +1242,9 @@ class M3uSourceService(
                             entry = entry,
                             playlists = index.reason.replacement(snapshot?.entries?.get(entry)),
                             error = index.reason.message,
+                            // Un indice letto ma inutilizzabile ha risposto: il
+                            // guasto è nel contenuto, non nella rete.
+                            errorWasNetwork = false,
                             // Solo un indice leggibile e **certamente** vuoto
                             // conta come risposta vera. Una pagina d'errore,
                             // un file troncato o un indice troppo grande non
@@ -1258,6 +1265,7 @@ class M3uSourceService(
                 playlists = snapshot?.entries?.get(entry)
                     ?: if (entry in knownDirect) listOf(entry) else emptyList(),
                 error = fetched.error.message,
+                errorWasNetwork = true,
             )
         }
 
@@ -1300,6 +1308,8 @@ class M3uSourceService(
          * "ancora presenti nell'indice" quando si calcolano le rimozioni.
          */
         val emptyAnswer: Boolean = false,
+        /** L'errore viene dalla rete (connessione, timeout, 5xx), non dal contenuto. */
+        val errorWasNetwork: Boolean = false,
     )
 
     /**
