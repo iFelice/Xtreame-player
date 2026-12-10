@@ -764,6 +764,84 @@ azzera) e `dopo un esito riuscito il riquadro resta e offre ancora la conferma`.
 4. Dalla prossima build, il **motivo fra parentesi** dice già quale dei quattro
    casi è: è la prova più economica.
 
+### 6.13 Le tre segnalazioni dell'AVD `fvp-c3` (build `d205943a`)
+
+Riportato sull'AVD `fvp-c3`, indice mock `http://127.0.0.1:8099/indice.txt` via
+`adb reverse`:
+
+1. `l1`+`l3` nell'indice, proposta per `l2`. Due «Conferma la rimozione»,
+   entrambe rifiutate con «…(Lista non raggiungibile)». Pochi minuti dopo `l2`
+   esce dal catalogo **senza** un nuovo riquadro di conferma.
+2. Durante i rifiuti: `curl` dal Mac risponde `200`, `adb reverse --list`
+   registra `tcp:8099`, refresh precedenti della stessa URL riusciti.
+3. Dopo la rimozione di `l2`, il suo reinserimento e una nuova rimozione:
+   «Aggiorna catalogo» non mostra più «Liste sparite dall'indice», nemmeno dopo
+   riavvio. In logcat l'app non scriveva **nessuna** riga sulle liste M3U.
+
+**Fatti (dal codice).**
+
+1. La conferma è legata a **un** gesto, ma non era serializzata: `confirmRemoval`
+   prende il mutex **dopo** la rilettura. Due pressioni ravvicinate lanciano due
+   richieste in parallelo; la seconda entra nel mutex quando la prima ha già
+   applicato e — non trovando più la proposta — risponde `Stale`, ma se la prima
+   falliva la seconda poteva applicare quello che la prima aveva appena
+   verificato. È il candidato più forte per il punto 1: **nessun secondo OK**.
+2. Lo stato vuoto della pagina non distingue «lettura non partita», «lettura
+   fallita» e «lettura uguale»: `prepare` senza `forceRefresh` può uscire prima
+   di qualunque richiesta (`due`/`mustResolve`), e non lasciava traccia.
+3. In logcat non c'era nessuna riga sulle liste M3U: solo il catalogo Xtream
+   usava `FelixVP`. Una rilettura fallita e una mai partita erano identiche.
+4. La proposta di rimozione nasce solo da una lettura **pulita**
+   (`M3uRemovalRules.removed`, `verifiedNow = cleanRead`). Se `forceRefresh`
+   arriva con l'indice che risponde, la proposta **deve** ricomparire salvo
+   `saved.removed` già contenere `l2` o l'elenco letto contenerla ancora.
+5. `retryOnConnectionFailure(false)` è voluto, ma una connessione keep-alive
+   chiusa dall'altra parte (inoltro `adb reverse` riaprato, mock riavviato)
+   muore **prima** di arrivare al server: lato server nessun GET, lato app
+   «lista non raggiungibile».
+
+**Ipotesi.**
+
+- **P1 — due conferme in parallelo** (fatto 1). Spiega «rifiutate due volte» e
+  «poi è uscita da sola»: la rimozione l'ha fatta una richiesta che l'utente non
+  ha visto partire, con l'OK dato in precedenza.
+- **P2 — connessione del pool già chiusa** (fatto 5): spiega «curl 200, reverse
+  registrato, eppure non raggiungibile».
+- **P3 — `saved.removed` o `known` che contengono ancora `l2`**, oppure una
+  lettura non pulita: la proposta non nasce. Si riconosce dalla nuova riga di
+  log (`pulita=`, `voci=`, `lette=`).
+- **P4 — «Aggiorna catalogo» che non arriva a una risoluzione** (`due=false`,
+  `mustResolve=false`): nel log ora c'è una riga dedicata.
+
+**Correzioni (`784bb115`, `3b94577e`, `6f52a7a9`).**
+
+- **Una conferma alla volta** (`confirmationGate`, `tryLock`): la seconda
+  risponde `RemovalAction.Busy` («C'è già una verifica in corso: aspetta che
+  finisca») e non tocca niente. Test con due conferme sovrapposte.
+- **Secondo tentativo** in `M3uClient` quando la connessione era già chiusa
+  (`unexpected end of stream`, reset, `SocketException`, `EOFException`): uno
+  solo, mai su `connection refused`, mai su errori del server. Test su
+  `DISCONNECT_AT_START`, 500 e risposta lenta.
+- **Log osservabile** (tag `FelixVP`): una riga per risoluzione
+  (`voci=… lette=… pulita=… diagnosi=…`), una per la rilettura di conferma, una
+  quando non si legge affatto (`forceRefresh/dovuta/necessaria`), una per la
+  lettura fallita con il messaggio dell'eccezione, una per la conferma rifiutata
+  con il motivo. `entriesForLog()` mostra schema e nome file, mai host o
+  parametri.
+
+**Cosa leggere la prossima volta (build con `6f52a7a9` o successiva).**
+
+```
+adb logcat -s FelixVP | grep "Indice M3U"
+```
+
+- `nessuna lettura (forceRefresh=true …)` ⇒ P4, l'indice non è stato chiesto.
+- `voci=1 lette=2 pulita=true` ⇒ la lettura c'è stata: la proposta deve nascere;
+  se non nasce, il problema è nella regola, non nella rete.
+- `lettura fallita (…)` ⇒ il messaggio dice se è `Connection refused`, reset o
+  timeout, e distingue P2 dal server che risponde.
+- `rilettura … fallita: …` subito dopo una conferma ⇒ P2/P3 con il motivo.
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
