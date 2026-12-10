@@ -314,10 +314,22 @@ class CatalogViewModel(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            // Un guasto (non di rete) non deve diventare silenzio: l'utente ha
+            // premuto "Aggiorna catalogo" e deve sapere che non è stato letto.
+            reportUnexpectedFailure()
             false
         }
         if (changed) container.sourceRepository.notifyChanged()
         // Una lista sparita dall'indice esce dall'elenco: il Log dice perché.
+        container.m3uIssueCollector.refresh()
+    }
+
+    /** Segnala nel Log una risoluzione dell'indice che è fallita in modo inatteso. */
+    private suspend fun reportUnexpectedFailure() {
+        container.m3uSourceService.reportIndexFailure(
+            "Contenuto non letto: la richiesta delle liste non è andata a buon fine " +
+                "(si usa la copia salvata)",
+        )
         container.m3uIssueCollector.refresh()
     }
 

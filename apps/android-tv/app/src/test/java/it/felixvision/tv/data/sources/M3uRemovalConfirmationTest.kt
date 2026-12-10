@@ -960,6 +960,30 @@ class M3uRemovalConfirmationTest {
     }
 
     @Test
+    fun `l'indice riletto con un indirizzo nuovo fa comparire la lista solo se il contenuto e' valido`() =
+        runBlocking {
+            val index = indexPath()
+            val uno = lista(1)
+            val due = lista(2)
+            val tre = lista(3)
+            seedIndex(uno, due)
+            server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+            val registry = M3uUrlRegistry(listOf(index))
+            val service = service(registry)
+            service.prepare(forceRefresh = true)
+
+            // L'indice ora elenca anche una lista nuova: entra subito (le
+            // aggiunte non aspettano conferme) e la proposta resta per `due`.
+            server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno, tre)))
+            service.prepare(forceRefresh = true)
+
+            assertTrue("la lista nuova entra", tre in registry.playlists())
+            assertTrue("l2 resta attiva", due in registry.playlists())
+            assertEquals("proposta ancora lì", listOf(due), service.pendingRemoval.value!!.removed)
+            assertEquals("nessun errore dell'indice", null, service.indexError.value)
+        }
+
+    @Test
     fun `la rilettura della conferma non spegne l'indice quando una voce non risponde`() = runBlocking {
         val index = indexPath()
         val uno = lista(1)
@@ -984,6 +1008,84 @@ class M3uRemovalConfirmationTest {
         assertFalse("nessun avviso di indice corto", pending.suspect)
         assertEquals(listOf(uno, due), registry.playlists())
         assertTrue(service.removedListUrls().isEmpty())
+    }
+
+    @Test
+    fun `una rilettura riuscita toglie dal Log un'indice prima irraggiungibile`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        service.prepare(forceRefresh = true)
+        assertEquals("nessun errore dopo una lettura buona", null, service.indexError.value)
+
+        // Rete giù: l'errore resta dichiarato (ed è vero).
+        server.enqueue(MockResponse().setResponseCode(500))
+        service.prepare(forceRefresh = true)
+        assertNotNull("indice irraggiungibile", service.indexError.value)
+
+        // Un "Aggiorna catalogo" che rilegge con successo deve **togliere** la
+        // riga: prima l'errore restava fino al riavvio e il Log continuava a
+        // dire "non raggiungibile" mentre l'indice rispondeva.
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        service.prepare(forceRefresh = true)
+        assertNull("la riga sparisce quando la lettura riesce", service.indexError.value)
+        assertTrue("e la proposta resta", service.pendingRemoval.value != null)
+    }
+
+    @Test
+    fun `un indice che risponde ma non e' un elenco dice guasto, non irraggiungibile`() = runBlocking {
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        service.prepare(forceRefresh = true)
+        val shown = service.pendingRemoval.value!!
+
+        // L'indice risponde 200 ma con una pagina d'errore / un corpo sbagliato:
+        // è un **guasto del contenuto**, non un problema di rete.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("<html><body>Service Unavailable</body></html>"),
+        )
+        service.prepare(forceRefresh = true)
+
+        val error = service.indexError.value
+        assertNotNull(error)
+        assertFalse("il messaggio non parla di rete", error!!.startsWith("Non raggiungibile:"))
+        assertTrue("dice che il contenuto non è valido", error.contains("Contenuto non valido"))
+        assertEquals("la proposta resta", shown.removed, service.pendingRemoval.value!!.removed)
+        assertEquals("l2 attiva", setOf(uno, due), registry.playlists().toSet())
+        assertTrue(service.removedListUrls().isEmpty())
+    }
+
+    @Test
+    fun `un indice irraggiungibile non riporta nemmeno le liste nuove del giorno dopo`() = runBlocking {
+        // Riproduce il caso dell'emulatore: l'indice non risponde, le liste M3U
+        // si scaricano lo stesso (sono altre richieste). Una lista aggiunta
+        // all'indice non può comparire, e la proposta non deve cambiare.
+        val index = indexPath()
+        val uno = lista(1)
+        val due = lista(2)
+        seedIndex(uno, due)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(indexBody(uno)))
+        val registry = M3uUrlRegistry(listOf(index))
+        val service = service(registry)
+        service.prepare(forceRefresh = true)
+        val shown = service.pendingRemoval.value!!
+
+        server.enqueue(MockResponse().setResponseCode(500))
+        service.prepare(forceRefresh = true)
+
+        assertEquals("proposta identica", shown, service.pendingRemoval.value)
+        assertEquals("catalogo invariato", setOf(uno, due), registry.playlists().toSet())
+        assertNotNull("e l'errore dell'indice è dichiarato", service.indexError.value)
     }
 
     @Test

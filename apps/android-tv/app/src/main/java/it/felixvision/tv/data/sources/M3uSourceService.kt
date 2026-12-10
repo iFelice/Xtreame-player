@@ -386,16 +386,26 @@ class M3uSourceService(
         // distinguerli senza aprire il Log.
         // Anche un avviso (indice troncato) è una diagnosi da mostrare: è il
         // motivo per cui una risposta non conta come lettura pulita.
-        _indexError.value = resolutions.mapNotNull { it.error ?: it.warning }.firstOrNull()?.let { message ->
+        // L'errore si **azzera** a ogni risoluzione: prima si scriveva solo
+        // quando c'era un problema, quindi la riga restava nel Log anche dopo
+        // letture riuscite, fino al riavvio — e l'app diceva "non raggiungibile"
+        // mentre l'indice rispondeva.
+        val diagnosis = resolutions.mapNotNull { it.error ?: it.warning }.firstOrNull()?.let { message ->
             when {
                 message == M3uIndexIntegrity.SHRUNK_MESSAGE -> message
                 message.contains("non contiene indirizzi") -> message
                 message.contains("righe non valide") -> message
                 message.contains("non è un testo valido") -> message
                 message.contains("supera i 64 KB") -> message
+                // La voce ha risposto: il problema è il contenuto, non la rete.
+                // Dire "non raggiungibile" manda a cercare un guasto che non c'è.
+                resolutions.all { it.answered } -> "Contenuto non valido: $message (si usa la copia salvata)"
                 else -> "Non raggiungibile: $message (si usa la copia salvata)"
             }
         }
+        // Una riga che non cambia non si riscrive: il controllo periodico è ogni
+        // cinque minuti e non deve spostare la data del problema.
+        if (diagnosis != _indexError.value) _indexError.value = diagnosis
         rememberDirectLists(resolutions)
         // Lettura **pulita per forma**: ogni voce ha risposto e nessuna risposta
         // era troncata o con righe non valide. Solo in quel caso si può parlare
@@ -559,6 +569,18 @@ class M3uSourceService(
             registry.update(visible.toList())
         }
         return syncConfirmedRemovals() || registry.playlists() != previous
+    }
+
+    /**
+     * Dichiara nel Log che la risoluzione dell'indice non è riuscita per un
+     * motivo inatteso (non un errore di rete già descritto da `prepare`).
+     *
+     * Esiste perché un'eccezione non gestita veniva inghiottita in silenzio: le
+     * liste restavano quelle di prima e l'utente vedeva solo "Aggiorna catalogo"
+     * che non cambiava niente, senza nessuna riga che dicesse perché.
+     */
+    fun reportIndexFailure(message: String) {
+        _indexError.value = message
     }
 
     /**
