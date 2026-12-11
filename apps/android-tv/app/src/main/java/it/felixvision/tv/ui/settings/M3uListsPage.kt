@@ -116,6 +116,24 @@ internal fun M3uListsPage(
     var lastInteractedId by remember { mutableStateOf<String?>(null) }
     var entryFocused by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
+    // Il riquadro della proposta ha il focus su uno dei suoi comandi: serve a
+    // rimetterlo sulla pagina quando il riquadro **sparisce** dopo una rimozione
+    // applicata, invece di lasciarlo cadere sulla voce del menu Impostazioni.
+    val removalCardFocus = remember { FocusRequester() }
+    var removalHadFocus by remember { mutableStateOf(false) }
+    var removalSeen by remember { mutableStateOf(removalRow != null) }
+    LaunchedEffect(removalRow != null) {
+        val visible = removalRow != null
+        // Solo un cambiamento: al primo disegno non c'è niente da recuperare.
+        if (visible == removalSeen) return@LaunchedEffect
+        removalSeen = visible
+        if (!visible && removalHadFocus) {
+            withFrameNanos { }
+            val target = lists.firstOrNull()?.let { rowRequesters[it.id] } ?: emptyFocus
+            runCatching { target.requestFocus() }
+            removalHadFocus = false
+        }
+    }
 
     // Focus d'ingresso, una volta sola: l'interruttore della prima lista (o
     // "Chiudi" se non c'è nessuna lista, così Indietro non esce dalla pagina).
@@ -234,6 +252,8 @@ internal fun M3uListsPage(
                     row = removalRow,
                     message = removalMessage,
                     refusal = removalRefusal,
+                    confirmRequester = removalCardFocus,
+                    onCardFocusChanged = { focused -> if (focused) removalHadFocus = true },
                     scale = scale,
                     onConfirm = { onConfirmRemoval(removalRow.fingerprint) },
                     onRetry = onRetryRemoval,
@@ -356,6 +376,9 @@ private fun M3uRemovalCard(
     row: M3uRemovalRow,
     message: String?,
     refusal: RemovalRefusal?,
+    /** Requester della pagina: serve anche a lei se il riquadro sparisce. */
+    confirmRequester: FocusRequester,
+    onCardFocusChanged: (Boolean) -> Unit,
     scale: UiScale,
     onConfirm: () -> Unit,
     onRetry: () -> Unit,
@@ -365,7 +388,7 @@ private fun M3uRemovalCard(
     // testo si allunga. Se il focus era su quel pulsante, senza una richiesta
     // esplicita se ne va al primo elemento a fuoco della schermata (la voce del
     // menu Impostazioni) e il telecomando non è più sul riquadro.
-    val confirmFocus = remember { FocusRequester() }
+    val confirmFocus = confirmRequester
     // Il riquadro ha **mai** avuto il focus nella sua vita? Serve perché, quando
     // il pulsante premuto sparisce, il focus non deve uscire: se l'utente ha
     // appena premuto "Riprova" o "Conferma" il riquadro ce l'aveva di sicuro,
@@ -486,7 +509,7 @@ private fun M3uRemovalCard(
                 enabled = !row.unverified,
                 modifier = Modifier
                     .focusRequester(confirmFocus)
-                    .onFocusChanged { if (it.isFocused) hadCardFocus = true }
+                    .onFocusChanged { if (it.isFocused) { hadCardFocus = true; onCardFocusChanged(true) } }
                     .testTag("settings_m3u_removal_confirm"),
             )
             // Una conferma rifiutata perché l'indice non si è potuto rileggere
@@ -499,7 +522,7 @@ private fun M3uRemovalCard(
                     scale = scale,
                     enabled = !row.unverified,
                     modifier = Modifier
-                        .onFocusChanged { if (it.isFocused) hadCardFocus = true }
+                        .onFocusChanged { if (it.isFocused) { hadCardFocus = true; onCardFocusChanged(true) } }
                         .testTag("settings_m3u_removal_retry"),
                 )
             }
@@ -509,7 +532,7 @@ private fun M3uRemovalCard(
                 onClick = onDismiss,
                 scale = scale,
                 modifier = Modifier
-                    .onFocusChanged { if (it.isFocused) hadCardFocus = true }
+                    .onFocusChanged { if (it.isFocused) { hadCardFocus = true; onCardFocusChanged(true) } }
                     .testTag("settings_m3u_removal_dismiss"),
             )
         }

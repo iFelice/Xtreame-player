@@ -289,6 +289,39 @@ class M3uRemovalPanelScreenTest {
     }
 
     @Test
+    fun `quando la rimozione si applica il riquadro sparisce e resta la pagina`() {
+        // Il caso riportato: dopo una rimozione applicata il riquadro (con il suo
+        // pulsante di conferma) sparisce, e il focus che era lì cade sulla voce
+        // del menu Impostazioni. La pagina deve riprenderselo e rimetterlo su una
+        // riga della lista.
+        var row by mutableStateOf<M3uRemovalRow?>(row())
+        rule.setContent {
+            FvpTheme {
+                M3uListsPage(
+                    sources = listOf(m3uSource),
+                    listsVisible = true,
+                    scale = scale,
+                    removalRow = row,
+                    onConfirmRemoval = {},
+                    onDismissRemoval = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("settings_m3u_removal_confirm").assertExists()
+
+        // Rimozione applicata: la proposta non c'è più.
+        row = null
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("settings_m3u_removal_card").assertDoesNotExist()
+        // La pagina è ancora quella delle liste, con la sua riga raggiungibile:
+        // il focus non è uscito dalla pagina.
+        rule.onNodeWithTag("settings_m3u_row_${m3uSource.id}").assertExists()
+        rule.onNodeWithTag("settings_m3u_toggle_${m3uSource.id}").assertExists()
+    }
+
+    @Test
     fun `senza una conferma rifiutata il riprova non c'è`() {
         page(removalRow = row())
 
