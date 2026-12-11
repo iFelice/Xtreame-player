@@ -932,6 +932,41 @@ frase, con `(Lista non raggiungibile)`, e `Riprova` presente; poi `Riprova` con
 server acceso ⇒ «Verifica rifatta…», `Riprova` sparisce e il focus resta su
 «Conferma la rimozione».
 
+### 6.16 Dopo una rimozione applicata il focus usciva dal riquadro
+
+Riportato (build `d42f6d8d`, tutti gli scenari superati): quando la rimozione
+viene **applicata**, il focus non resta sulla pagina Liste M3U ma va sulla voce
+del menu Impostazioni.
+
+**Causa.** Applicata la rimozione, `pendingRemoval` diventa `null` e con esso il
+riquadro sparisce: l'elemento `item(key = "removal")` della lista non esiste più,
+e il pulsante che aveva il focus si smonta. Compose sposta allora il focus al
+primo elemento a fuoco della schermata, cioè la voce del menu. È la stessa classe
+di difetto di «Riprova» (§6.14), ma sul riquadro che si chiude anziché su un
+singolo pulsante.
+
+**Correzione (`5f51fb5a`).** La pagina possiede il `FocusRequester` della
+conferma e sa se il riquadro ha mai avuto il focus (`onCardFocusChanged`). Quando
+il riquadro **sparisce** (solo a un cambiamento, mai al primo disegno), il focus
+torna sulla prima riga di lista; se non ci sono liste, su «Chiudi», così Indietro
+non esce dalla pagina.
+
+**Test:** `quando la rimozione si applica il riquadro sparisce e resta la pagina`.
+
+### «Svuota log» e la proposta: comportamento voluto
+
+Verificato: `onClearLog` → `IssueLogStore.clear()` → `IssueLog.clear(entries)`,
+che **tacita** le righe (`muted = true`) senza cancellarle e senza toccare
+nient'altro. La proposta di rimozione vive in `M3uSourceService.pendingRemoval` e
+nel file `m3u_removals_pending.json`: non passa dal Log, quindi il riquadro resta.
+È voluto: un comando che ripulisce righe di diario non deve far sparire una
+domanda in attesa di risposta, altrimenti l'utente perderebbe la possibilità di
+decidere (e la lista uscirebbe o resterebbe senza che nessuno lo sapesse). La
+proposta si toglie solo con «Annulla la verifica» o con una conferma.
+
+Test che fissa il confine: `clear tacita le righe ma non decide niente sulle
+proposte`.
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
