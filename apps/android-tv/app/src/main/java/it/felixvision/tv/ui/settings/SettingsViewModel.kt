@@ -153,6 +153,16 @@ data class SettingsUiState(
     /** Esito dell'ultima azione sulla rimozione. */
     val removalMessage: String? = null,
     /**
+     * Perché l'ultima conferma è stata rifiutata (`null` se non c'è un rifiuto).
+     *
+     * È il **motivo**, non il testo: la pagina decide se offrire "Riprova"
+     * guardando questo, non confrontando la frase mostrata. Confrontare il testo
+     * è quello che ha rotto il pulsante: appena la spiegazione ha guadagnato il
+     * motivo tecnico fra parentesi, l'uguaglianza con la costante è diventata
+     * falsa e "Riprova" non è più comparso.
+     */
+    val removalRefusal: RemovalAction.Stale.Reason? = null,
+    /**
      * Esito di una conferma che **non si è potuta applicare** perché l'indice è
      * cambiato mentre il pannello era aperto: resta a schermo anche quando la
      * proposta viene sostituita, perché è la spiegazione del perché non è
@@ -832,6 +842,7 @@ class SettingsViewModel(
                     } else {
                         null
                     },
+                    removalRefusal = (action as? RemovalAction.Stale)?.reason,
                 )
             }
             runCatching { container.m3uIssueCollector.refresh() }
@@ -860,6 +871,7 @@ class SettingsViewModel(
                         is RemovalReverification.Refused -> staleText(outcome.reason)
                         else -> null
                     },
+                    removalRefusal = (outcome as? RemovalReverification.Refused)?.reason,
                 )
             }
             runCatching { container.m3uIssueCollector.refresh() }
@@ -884,7 +896,11 @@ class SettingsViewModel(
             // messaggio appena messo.
             refreshSources()
             _ui.update {
-                it.copy(removalMessage = M3uRemovalPanel.DISMISS_DONE, removalNotice = null)
+                it.copy(
+                    removalMessage = M3uRemovalPanel.DISMISS_DONE,
+                    removalNotice = null,
+                    removalRefusal = null,
+                )
             }
             runCatching { container.m3uIssueCollector.refresh() }
         }

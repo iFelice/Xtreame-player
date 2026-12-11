@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
+import it.felixvision.tv.data.sources.RemovalAction
 import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.Sources
 import it.felixvision.tv.ui.components.FvpCheckboxButton
@@ -87,6 +88,11 @@ internal fun M3uListsPage(
     removalMessage: String? = null,
     /** Spiegazione di una conferma rifiutata: resta anche cambiando proposta. */
     removalNotice: String? = null,
+    /**
+     * Motivo del rifiuto: decide se offrire "Riprova". Non si confronta il testo
+     * mostrato, che contiene anche il dettaglio tecnico fra parentesi.
+     */
+    removalRefusal: RemovalAction.Stale.Reason? = null,
     onConfirmRemoval: (String) -> Unit = {},
     /** Rilegge l'indice e riapplica la proposta se è ancora valida ("Riprova"). */
     onRetryRemoval: () -> Unit = {},
@@ -226,6 +232,7 @@ internal fun M3uListsPage(
                     row = removalRow,
                     message = removalMessage,
                     notice = removalNotice,
+                    refusal = removalRefusal,
                     scale = scale,
                     onConfirm = { onConfirmRemoval(removalRow.fingerprint) },
                     onRetry = onRetryRemoval,
@@ -348,6 +355,7 @@ private fun M3uRemovalCard(
     row: M3uRemovalRow,
     message: String?,
     notice: String?,
+    refusal: RemovalAction.Stale.Reason?,
     scale: UiScale,
     onConfirm: () -> Unit,
     onRetry: () -> Unit,
@@ -358,9 +366,28 @@ private fun M3uRemovalCard(
     // esplicita se ne va al primo elemento a fuoco della schermata (la voce del
     // menu Impostazioni) e il telecomando non è più sul riquadro.
     val confirmFocus = remember { FocusRequester() }
+    // Il riquadro ha **mai** avuto il focus nella sua vita? Serve perché, quando
+    // il pulsante premuto sparisce, il focus non deve uscire: se l'utente ha
+    // appena premuto "Riprova" o "Conferma" il riquadro ce l'aveva di sicuro,
+    // anche se il cambio di stato arriva prima che `onFocusChanged` lo registri.
     var hadCardFocus by remember { mutableStateOf(false) }
-    val showRetry = notice == M3uRemovalPanel.UNREADABLE
-    LaunchedEffect(showRetry) {
+    // "Riprova" serve **solo** quando la rilettura non è riuscita: è l'unico caso
+    // in cui rileggere può cambiare l'esito. Si guarda il motivo, non la frase.
+    val showRetry = refusal == RemovalAction.Stale.Reason.Unreadable
+    // Primo disegno: non si tocca il focus (ci pensa la pagina, che lo mette
+    // sulla prima lista). Poi, a ogni cambio di motivo, si guarda cosa è sparito.
+    var firstPass by remember { mutableStateOf(true) }
+    LaunchedEffect(refusal) {
+        if (firstPass) {
+            firstPass = false
+            return@LaunchedEffect
+        }
+        // Due casi, uno opposto all'altro:
+        // - arriva un rifiuto per rilettura fallita: "Riprova" **compare** e non
+        //   c'è niente da recuperare (nessun comando è sparito);
+        // - un esito fa sparire "Riprova" (era l'unico pulsante premuto, quindi
+        //   il focus era nel riquadro): senza questa richiesta il focus se ne va
+        //   al primo elemento della schermata, cioè la voce del menu Impostazioni.
         if (!showRetry && hadCardFocus) {
             withFrameNanos { }
             runCatching { confirmFocus.requestFocus() }

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.felixvision.tv.data.sources.RemovalAction
 import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.SourceType
 import it.felixvision.tv.ui.components.UiScale
@@ -61,6 +62,7 @@ class M3uRemovalPanelScreenTest {
         removalRow: M3uRemovalRow?,
         removedNames: List<String> = emptyList(),
         notice: String? = null,
+        refusal: RemovalAction.Stale.Reason? = null,
         onConfirm: (String) -> Unit = {},
         onRetry: () -> Unit = {},
         onDismiss: () -> Unit = {},
@@ -74,6 +76,7 @@ class M3uRemovalPanelScreenTest {
                     removalRow = removalRow,
                     removedNames = removedNames,
                     removalNotice = notice,
+                    removalRefusal = refusal,
                     onConfirmRemoval = onConfirm,
                     onRetryRemoval = onRetry,
                     onDismissRemoval = onDismiss,
@@ -189,7 +192,12 @@ class M3uRemovalPanelScreenTest {
     @Test
     fun `una conferma rifiutata per indice non rileggibile offre di riprovare`() {
         var retried = 0
-        page(removalRow = row(), notice = M3uRemovalPanel.UNREADABLE, onRetry = { retried++ })
+        page(
+            removalRow = row(),
+            notice = M3uRemovalPanel.UNREADABLE,
+            refusal = RemovalAction.Stale.Reason.Unreadable,
+            onRetry = { retried++ },
+        )
 
         rule.onNodeWithTag("settings_m3u_removal_notice")
             .assertTextContains(M3uRemovalPanel.UNREADABLE, substring = true)
@@ -201,6 +209,36 @@ class M3uRemovalPanelScreenTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertEquals("il riprova rilegge l'indice", 1, retried)
+    }
+
+    @Test
+    fun `il riprova c'e anche quando la spiegazione porta il motivo tecnico`() {
+        // Il caso riportato sull'AVD: dopo il rifiuto comparivano solo "Conferma"
+        // e "Annulla", senza "Riprova". La pagina decideva confrontando il **testo**
+        // con la costante; da quando la spiegazione aggiunge il motivo fra
+        // parentesi l'uguaglianza era falsa e il pulsante non nasceva più.
+        page(
+            removalRow = row(),
+            notice = M3uRemovalPanel.UNREADABLE + " (Lista non raggiungibile)",
+            refusal = RemovalAction.Stale.Reason.Unreadable,
+        )
+
+        rule.onNodeWithTag("settings_m3u_removal_retry").assertIsDisplayed()
+        rule.onNodeWithTag("settings_m3u_removal_notice")
+            .assertTextContains("Lista non raggiungibile", substring = true)
+    }
+
+    @Test
+    fun `il riprova non c'e per un rifiuto che rileggere non risolve`() {
+        // Indice diverso o proposta superata: rileggere non cambierebbe niente,
+        // quindi il comando sarebbe una promessa vuota.
+        page(
+            removalRow = row(),
+            notice = M3uRemovalPanel.STALE,
+            refusal = RemovalAction.Stale.Reason.Changed,
+        )
+
+        rule.onNodeWithTag("settings_m3u_removal_retry").assertDoesNotExist()
     }
 
     @Test
@@ -218,6 +256,7 @@ class M3uRemovalPanelScreenTest {
                     scale = scale,
                     removalRow = row(),
                     removalNotice = notice,
+                    removalRefusal = RemovalAction.Stale.Reason.Unreadable,
                     onConfirmRemoval = {},
                     onDismissRemoval = {},
                 )
