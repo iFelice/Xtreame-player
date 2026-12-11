@@ -116,6 +116,10 @@ internal fun M3uListsPage(
     var lastInteractedId by remember { mutableStateOf<String?>(null) }
     var entryFocused by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
+
+    // Focus d'ingresso, una volta sola: l'interruttore della prima lista (o
+    // "Chiudi" se non c'è nessuna lista, così Indietro non esce dalla pagina).
+    val emptyFocus = remember { FocusRequester() }
     // Il riquadro della proposta ha il focus su uno dei suoi comandi: serve a
     // rimetterlo sulla pagina quando il riquadro **sparisce** dopo una rimozione
     // applicata, invece di lasciarlo cadere sulla voce del menu Impostazioni.
@@ -135,9 +139,6 @@ internal fun M3uListsPage(
         }
     }
 
-    // Focus d'ingresso, una volta sola: l'interruttore della prima lista (o
-    // "Chiudi" se non c'è nessuna lista, così Indietro non esce dalla pagina).
-    val emptyFocus = remember { FocusRequester() }
     LaunchedEffect(lists.firstOrNull()?.id) {
         if (entryFocused) return@LaunchedEffect
         withFrameNanos { }
