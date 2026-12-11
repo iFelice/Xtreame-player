@@ -256,6 +256,31 @@ Regole delle posizioni:
    torna **in coda alle accese**;
 5. se una lista sparisce dall'indice, le posizioni si **ricompattano** subito.
 
+#### Storico delle date: le conferme si risolvono in questa pagina
+
+Lo storico delle date di ogni lista non si aggiorna da solo quando la lettura è
+dubbia. In fondo alla pagina **Liste M3U** compare la sezione **"Storico delle
+date"**, una riga per le liste che aspettano una risposta (quando va tutto bene
+la sezione non c'è). Ogni riga dice cosa ferma lo storico e **cosa succederà
+prima della conferma**:
+
+- **prima lettura corta**: "Crea la base di riferimento" — le voci diventano la
+  base e nessuna entra in Novità;
+- **riduzione sospetta**: "Conferma la riduzione" — le voci mai viste entrano in
+  Novità, le note restano nello storico come sparite;
+- **orologio indietro**: "Riallinea all'ora della TV" — lo storico riparte, le
+  date salvate che risultano nel futuro restano segnalate e non si correggono;
+- **storico pieno**: nessuna azione, niente viene scritto e niente viene potato;
+- **file corrotto**: il file viene messo da parte (non cancellato) e la lista
+  riparte dalla conferma della prima lettura;
+- **date nel futuro** dopo il riallineamento: solo un avviso, lo storico continua
+  ad aggiornarsi.
+
+La conferma è legata al **contenuto esaminato**: se la lista cambia mentre la
+pagina è aperta, la conferma non si applica e la verifica viene rifatta. Ignorare
+un avviso non cancella niente: quella lista semplicemente smette di guadagnare
+voci nuove finché non si conferma.
+
 L'ordine delle liste è l'ordine del catalogo: nella voce "Liste M3U" di Film le
 categorie compaiono nell'ordine di prima comparsa scorrendo le liste, e dentro
 una categoria le voci seguono l'ordine delle liste e poi quello del file.
@@ -330,6 +355,9 @@ http://server.esempio/puntata-02.mp4
   a un video (`.mp4`, `.mkv`, oppure a un `.m3u8` servito come stream);
 - le copertine possono avere **header propri** (vedi [Header delle
   copertine](#header-delle-copertine));
+- le voci possono dichiarare **due date** (vedi [Date dichiarate dalla
+  lista](#date-dichiarate-dalla-lista-tvg-published-tvg-added)); non sono
+  standard e l'app funziona anche senza;
 - il file può pesare al massimo 5 MB.
 
 #### Header delle copertine
@@ -389,6 +417,57 @@ Regole precise:
 
 Gli header del **video** restano un'altra cosa: vedi
 [Riproduzione e contenuti protetti](#riproduzione-e-contenuti-protetti).
+
+#### Date dichiarate dalla lista (`tvg-published`, `tvg-added`)
+
+**Non fanno parte del formato M3U esteso**: nessuna specifica le prevede, come
+non prevede `tvg-id` o `tvg-logo`. Sono un'**estensione concordata** con chi
+prepara le liste di prova, e servono solo a due cose: ordinare i contenuti
+dentro la categoria e decidere cosa mostra Novità. Una lista che non le ha
+funziona esattamente come prima.
+
+```
+#EXTINF:-1 tvg-id="p1v1" group-title="Film" tvg-published="1764547200" tvg-added="1764633600",Puntata 1
+http://server.esempio/puntata-01.mp4
+```
+
+- `tvg-published`: data di pubblicazione sul sito, **epoch UTC in secondi**;
+- `tvg-added`: data in cui la voce è entrata nella lista, **epoch UTC in
+  secondi**;
+- stanno sulla riga `#EXTINF`, sono facoltativi e valgono per la voce che
+  segue. **Non** si mettono in `#EXTVLCOPT`: quelle direttive servono al player
+  (header HTTP) e nessun altro client le legge come date.
+- Un valore illeggibile (`ieri`, `0`, vuoto) o troppo avanti nel futuro (oltre
+  30 giorni) viene **ignorato**: la voce resta senza data, il parsing non
+  fallisce. Un numero di 13 cifre viene letto come millisecondi e riportato a
+  secondi. Una data di un anno lontano (1999, 2030) **non** viene scartata per
+  l'anno: se è un numero di secondi plausibile si usa così com'è.
+- Le due date si usano separatamente: dentro la categoria ordina la
+  pubblicazione, poi l'inserimento dichiarato; Novità guarda solo l'inserimento
+  e il primo avvistamento locale (vedi `docs/M3U_NOVITA.md`).
+- Le categorie delle liste hanno **due** ordini, "Ordina: Data" (predefinito) e
+  "Ordina: Ordine del file": le voci senza data vanno in fondo, senza date
+  inventate, e la scelta è salvata per categoria in `fvp_sort` con la chiave
+  `vod_m3u_<sourceId>_<categoria>`, distinta da quella Xtream.
+- La categoria **NOVITÀ** di Film, con la sorgente "Liste M3U", raccoglie le
+  voci comparse dopo la baseline di tutte le liste e di tutte le categorie,
+  ordinate per primo inserimento; la Home ha la riga separata **NOVITÀ LISTE
+  M3U**. Le voci restano anche nelle loro categorie.
+- **Dopo un avvio** la lista arriva dalla copia su disco e l'indice delle date
+  viene ricostruito **dallo storico** già salvato, in sola lettura: Novità e
+  "Ordina: Data" ci sono subito, anche senza rete, e lo storico non viene
+  riscritto (nessuna baseline nuova). Senza storico, o con lo storico
+  illeggibile, le voci restano senza data fino alla prima lettura.
+
+Limiti noti, da tenere presenti quando si scrive una lista:
+
+- la voce è riconosciuta dal `tvg-id` e, se manca, dall'indirizzo: se il server
+  cambia host o token la voce risulta nuova;
+- due voci con lo stesso `tvg-id` ricevono i suffissi `-2`, `-3`… secondo
+  l'ordine del file: dopo un riordino i suffissi possono scambiarsi, e con loro
+  le date;
+- le voci presenti alla prima lettura della lista non hanno data: è
+  voluto, così non sembrano tutte nuove.
 
 #### Indice delle liste
 
@@ -989,8 +1068,12 @@ simulato e implementazioni finte per cifrario e preferenze:
 | `GridLeftEdgeFocusTest` | freccia sinistra nella griglia di Film e Serie: la pressione sposta di una colonna (dalla seconda alla prima), il rilascio dello stesso tocco non sposta più il focus sulla colonna delle categorie, il tocco unico si ferma sulla prima colonna e dal bordo sinistro la colonna delle categorie si apre ancora |
 | `NovitaCategoryTest` | la categoria locale è "NOVITÀ" (maiuscola accentata) e il menu laterale resta "Novità", oltre a ordine e filtro delle categorie |
 | `CatalogSortingTest` | ordinamento puro delle categorie: data di aggiunta in secondi e millisecondi, data assente in fondo, parità per identificativo decrescente, A-Z con maiuscole e accenti ("Èlite", "elite", "Zorro", "àmbito"), Anno dal campo `year`, dall'anno tra parentesi nel titolo e senza anno, serie con `lastModified` e `releaseDate`, ciclo dei tre ordini e preferenza per categoria con valore non valido che vale "aggiunta" (JVM, nessun emulatore) |
-| `CategorySortStoreTest` | preferenze `fvp_sort` vere in Robolectric: valore assente e valore non valido valgono "aggiunta", scelta riletta da una nuova istanza, chiavi `vod_<categoria>` e `series_<categoria>` distinte |
+| `CategorySortStoreTest` | preferenze `fvp_sort` vere in Robolectric: valore assente e valore non valido valgono "aggiunta", scelta riletta da una nuova istanza, chiavi `vod_<categoria>` e `series_<categoria>` distinte, ordine delle categorie M3U su chiave sua (`vod_m3u_<sourceId>_<categoria>`) che non tocca quella Xtream, ciclo a due valori date ↔ ordine del file |
 | `CatalogSortButtonTest` | pulsante di ordinamento in una categoria di Film e assente in NOVITÀ, OK che passa ad A-Z cambiando il primo titolo e lasciando il focus sul pulsante, ordine che resta uscendo e rientrando nella categoria mentre un'altra resta su "Aggiunti di recente", Freccia su dalla prima riga e Freccia giù dal pulsante, pulsante e preferenza distinti per le Serie (Robolectric, un solo `setContent` per test) |
+| `M3uDateIndexSetTest` | ordinamento e Novità con lo storico vero (JVM): pubblicazione in categoria, voce senza data in fondo, ordine del file sempre disponibile, primo inserimento che vince sulla pubblicazione, baseline mai nuova, due liste che non si contaminano, lista aggiunta oggi che non rende nuovi i film noti, lista senza storico che non produce novità |
+| `FilmSectionM3uOrderTest` | categorie M3U in Film (Robolectric): pulsante "Ordina: Data" che passa a "Ordina: Ordine del file" cambiando il primo titolo e salvando la scelta sulla chiave M3U, NOVITÀ delle liste senza pulsante e nell'ordine ricevuto, ordine Xtream della stessa categoria che non viene ereditato |
+| `NovitaM3uRowTest` | riga **NOVITÀ LISTE M3U** in Home (Robolectric): titolo e riga separati da quelli Xtream, ordine ricevuto, OK che riproduce subito senza scheda, stella e segno "visto", riga assente senza novità |
+| `VisibleContentM3uNoveltyTest` | filtro dei contenuti protetti **prima** del taglio (70 novità con 10 nascoste: restano 60 in Home e 120 in Film), ordine di primo inserimento non ricalcolato, sessione bloccata e archivio non letto senza novità, stesse istanze quando non c'è nulla di nascosto |
 | `MyChannelBulkEditTest` | selezione multipla pura: aggiunta in fondo nell'ordine di scelta con numerazione che continua dopo l'ultimo, canale già presente non duplicato, rimozione in blocco che ricompatta i numeri, interruttore per canale, per gruppo e per l'intero elenco, gruppi per categoria nell'ordine del catalogo con le categorie vuote saltate e i canali senza categoria in "Altri canali", spunte piena/parziale/assente del gruppo, pagina di rimozione che tiene l'ordine personale e lascia rimovibili i canali spariti dal catalogo (JVM, nessun emulatore) |
 | `StillWatchingTest` | "Stai ancora guardando?" puro: silenzio iniziale, avviso al via del terzo episodio automatico e non al secondo, tasto che azzera il conto degli episodi, due ore di riproduzione effettiva che chiedono una volta sola, pausa che non avanza, tasti sparsi che non azzerano le due ore, nuovo contenuto e chiusura del player che ripartono puliti, avanzamenti negativi ignorati (JVM, nessun emulatore) |
 

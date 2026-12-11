@@ -32,6 +32,7 @@ import it.felixvision.tv.data.images.FvpImageLoader
 import it.felixvision.tv.data.pairing.PairingClient
 import it.felixvision.tv.data.pairing.PairingCoordinator
 import it.felixvision.tv.data.m3u.M3uCache
+import it.felixvision.tv.data.m3u.M3uNoveltyStore
 import it.felixvision.tv.data.m3u.M3uClient
 import it.felixvision.tv.data.protection.ProtectedContentStore
 import it.felixvision.tv.data.protection.ProtectedPageAccess
@@ -40,7 +41,9 @@ import it.felixvision.tv.data.playback.ChannelVideoFormatStore
 import it.felixvision.tv.data.playback.PlaybackActivityTracker
 import it.felixvision.tv.data.progress.ProgressStore
 import it.felixvision.tv.data.sources.EncryptedSourceStore
+import it.felixvision.tv.data.m3u.M3uDirectListStore
 import it.felixvision.tv.data.m3u.M3uIndexCache
+import it.felixvision.tv.data.m3u.M3uRemovalStore
 import it.felixvision.tv.data.sources.M3uListsVisibility
 import it.felixvision.tv.data.log.IssueLogStore
 import it.felixvision.tv.data.log.SharedPreferencesIssueLogStore
@@ -351,6 +354,10 @@ class AppContainer(
             // Lettura senza sospensione, solo per comporre l'elenco delle
             // sorgenti: le credenziali Basic restano nel blob dell'archivio.
             archives = { runCatching { archiveStore.loadBlocking() }.getOrDefault(emptyList()) },
+            // Liste la cui uscita dall'indice è confermata: la riga resta in
+            // "Non più nell'indice", il catalogo no. Il registro è in memoria e
+            // parte vuoto, quindi all'avvio la traccia arriva da qui.
+            removedLists = { m3uRemovalStore.confirmedBlocking() },
         )
     }
 
@@ -384,6 +391,11 @@ class AppContainer(
         M3uUrlRegistry(Sources.parseM3uUrls(BuildConfig.FVP_M3U_URL))
     }
 
+    /** Storico delle date di Novità, un file per lista (vedi M3uNoveltyStore). */
+    val m3uNoveltyStore: M3uNoveltyStore by lazy {
+        M3uNoveltyStore(context = context, clock = clock)
+    }
+
     val m3uCache: M3uCache by lazy {
         M3uCache(context = context, json = json)
     }
@@ -393,6 +405,26 @@ class AppContainer(
         M3uIndexCache(context = context, json = json)
     }
 
+    /**
+     * Voci di `FVP_M3U_URL` già riconosciute come **lista diretta** (e non come
+     * indice): al riavvio il registro degli indirizzi è vuoto e senza questa
+     * traccia la lista non comparirebbe fra le sorgenti finché la rete non
+     * risponde. Solo indirizzi, in un file della cartella privata.
+     */
+    val m3uDirectListStore: M3uDirectListStore by lazy {
+        M3uDirectListStore(context = context)
+    }
+
+    /**
+     * Liste uscite dall'indice e non ancora confermate: finché la proposta è in
+     * sospeso le liste restano nel catalogo con la loro copia, e Impostazioni e
+     * Log dicono cosa è in attesa. Solo indirizzi, in un file della cartella
+     * privata.
+     */
+    val m3uRemovalStore: M3uRemovalStore by lazy {
+        M3uRemovalStore(context = context)
+    }
+
     /** Sorgente "Lista M3U": download, copia, catalogo e ripresa. */
     val m3uSourceService: M3uSourceService by lazy {
         M3uSourceService(
@@ -400,6 +432,11 @@ class AppContainer(
             cache = m3uCache,
             indexCache = m3uIndexCache,
             registry = m3uUrlRegistry,
+            directListStore = m3uDirectListStore,
+            removalStore = m3uRemovalStore,
+            // Storico delle date: vive accanto alla copia delle liste, un file
+            // per sorgente. La UI non lo legge ancora.
+            noveltyStore = m3uNoveltyStore,
             clock = clock,
             scope = applicationScope,
         )

@@ -66,25 +66,35 @@ object M3uLibrary {
      * Catalogo Film della sola lista, con identificativi già legati alla
      * sorgente ([SourceIds.scoped]): `s2:<hash>` per le voci e
      * `s2:<m3u_cat_n>` per le categorie.
+     *
+     * [dates] porta le due date della voce: `added` riceve quella di ordinamento
+     * della categoria (pubblicazione, inserimento dichiarato o primo
+     * avvistamento locale) in **secondi come stringa**, cioè lo stesso formato
+     * che [it.felixvision.tv.data.catalog.CatalogOrdering.parseDateToMillis] sa
+     * già leggere per Xtream. Una voce senza data resta `null`: non si inventa
+     * niente per le voci della baseline.
      */
-    fun buildCatalog(sourceId: String, entries: List<M3uEntry>): Catalog {
+    fun buildCatalog(
+        sourceId: String,
+        entries: List<M3uEntry>,
+        dates: M3uDateIndex? = null,
+    ): Catalog {
         val names = categoryNames(entries)
         val categoryIndex = names.withIndex().associate { (index, name) -> name to index }
-        val used = HashMap<String, Int>()
+        val localIds = M3uDateIndex.localIds(entries)
         val streams = ArrayList<VodStream>(entries.size)
-        for (entry in entries) {
-            val plainId = stableId(entry)
-            val occurrence = (used[plainId] ?: 0) + 1
-            used[plainId] = occurrence
-            val localId = if (occurrence > 1) "$plainId-$occurrence" else plainId
+        for ((index, entry) in entries.withIndex()) {
+            val localId = localIds[index]
             val name = categoryNameOf(entry)
             val localCategoryIndex = categoryIndex[name] ?: 0
+            val streamId = SourceIds.scoped(sourceId, localId)
             streams += VodStream(
                 name = entry.title.ifBlank { M3uParser.UNTITLED },
-                streamId = SourceIds.scoped(sourceId, localId),
+                streamId = streamId,
                 streamIcon = entry.logo,
                 categoryId = SourceIds.scoped(sourceId, categoryId(localCategoryIndex)),
                 containerExtension = containerExtension(entry.url),
+                added = dates?.categoryDateSeconds(streamId)?.toString(),
             )
         }
         val categories = names.mapIndexed { index, name ->
@@ -192,7 +202,10 @@ object M3uLibrary {
         return extension.takeIf { it in CONTAINER_EXTENSIONS }
     }
 
-    /** Hash esadecimale troncato: stabile tra dispositivi e versioni. */
+    /**
+     * Hash esadecimale troncato (SHA-256, 8 byte): stabile tra dispositivi e
+     * versioni.
+     */
     private fun hash(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         val chars = CharArray(HASH_BYTES * 2)

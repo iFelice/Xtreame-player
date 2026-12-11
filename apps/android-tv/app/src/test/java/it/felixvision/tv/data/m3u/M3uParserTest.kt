@@ -496,4 +496,90 @@ class M3uParserTest {
         assertEquals(1, parsed.size)
         assertEquals("Con spazi", parsed.single().title)
     }
+
+    @Test
+    fun `legge le date dichiarate dalla lista`() {
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="uno" tvg-published="1764547200" tvg-added="1764633600",Film datato
+            http://server.esempio/datato.mp4
+            """.trimIndent(),
+        )
+
+        assertEquals(1, parsed.size)
+        assertEquals(1_764_547_200L, parsed[0].publishedAt)
+        assertEquals(1_764_633_600L, parsed[0].addedAt)
+        assertEquals("Film datato", parsed[0].title)
+    }
+
+    @Test
+    fun `senza gli attributi di data la voce non ha date`() {
+        val parsed = entries(
+            "#EXTM3U\n#EXTINF:-1,Senza date\nhttp://server.esempio/senza.mp4\n",
+        )
+
+        assertNull(parsed.single().publishedAt)
+        assertNull(parsed.single().addedAt)
+    }
+
+    @Test
+    fun `una data non valida non fa fallire il parsing`() {
+        // La lista sbaglia: un valore illeggibile non deve far sparire la voce.
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-published="ieri" tvg-added="0",Data sbagliata
+            http://server.esempio/sbagliata.mp4
+            """.trimIndent(),
+        )
+
+        assertEquals("Data sbagliata", parsed.single().title)
+        assertNull(parsed.single().publishedAt)
+        assertNull(parsed.single().addedAt)
+    }
+
+    @Test
+    fun `le date si leggono anche senza virgolette`() {
+        // `parseAttributes` tollera gli attributi senza virgolette: le date
+        // seguono la stessa regola.
+        val parsed = entries(
+            "#EXTM3U\n#EXTINF:-1 tvg-added=1764633600,Senza virgolette\nhttp://server.esempio/v.mp4\n",
+        )
+
+        assertEquals(1_764_633_600L, parsed.single().addedAt)
+        assertNull(parsed.single().publishedAt)
+    }
+
+    @Test
+    fun `le date sono per voce, non per lista`() {
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-added="1764633600",Prima
+            http://server.esempio/prima.mp4
+            #EXTINF:-1,Seconda
+            http://server.esempio/seconda.mp4
+            """.trimIndent(),
+        )
+
+        assertEquals(1_764_633_600L, parsed[0].addedAt)
+        assertNull(parsed[1].addedAt)
+    }
+
+    @Test
+    fun `le date non arrivano da EXTVLCOPT`() {
+        // Le date si leggono solo dagli attributi dell'#EXTINF: #EXTVLCOPT
+        // resta riservato al player.
+        val parsed = entries(
+            """
+            #EXTM3U
+            #EXTINF:-1,Solo opt
+            #EXTVLCOPT:tvg-added=1764633600
+            http://server.esempio/opt.mp4
+            """.trimIndent(),
+        )
+
+        assertNull(parsed.single().addedAt)
+    }
 }

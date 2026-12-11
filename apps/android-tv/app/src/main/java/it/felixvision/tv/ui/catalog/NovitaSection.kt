@@ -52,6 +52,7 @@ import it.felixvision.tv.data.continuewatching.ContinueEntry
 import it.felixvision.tv.data.favorites.FavoriteItem
 import it.felixvision.tv.data.playback.SeriesPlayback
 import it.felixvision.tv.data.progress.ProgressKeys
+import it.felixvision.tv.data.sources.SourceIds
 import it.felixvision.tv.data.progress.WatchProgress
 import it.felixvision.tv.ui.components.CatalogPosterImage
 import it.felixvision.tv.ui.components.FocusMarqueeText
@@ -77,6 +78,18 @@ fun NovitaSection(
     onLongPressFilm: (VodStream) -> Unit = {},
     onLongPressSeries: (SeriesItem) -> Unit = {},
     onPlayFilm: (VodStream) -> Unit = {},
+    /**
+     * Novità delle liste M3U, separate da quelle Xtream: un'altra riga, con il
+     * suo titolo. Arrivano già filtrate (contenuti protetti prima dei limiti) e
+     * ordinate per primo inserimento/avvistamento.
+     */
+    m3uNoveltyFilms: List<VodStream> = emptyList(),
+    /**
+     * Etichetta di ogni lista (`m3u_…` → nome). Con più liste la card dice da
+     * quale arriva: due liste possono proporre lo stesso film e vanno
+     * distinte, non unite.
+     */
+    m3uSourceLabels: Map<String, String> = emptyMap(),
     onPlaySerie: (SeriesItem) -> Unit = {},
     onPlayEpisode: (it.felixvision.tv.data.catalog.Episode, SeriesPlayback) -> Unit = { _, _ -> },
     onSetEpisodeWatched: (it.felixvision.tv.data.catalog.Episode, Boolean, Long) -> Unit = { _, _, _ -> },
@@ -160,12 +173,19 @@ fun NovitaSection(
     }
 
     val filmsListState = rememberLazyListState()
+    val m3uFilmsListState = rememberLazyListState()
     val seriesListState = rememberLazyListState()
     val homeRecentFilms = remember(recentFilms) { novitaHomeItems(recentFilms) }
+    val homeM3uFilms = remember(m3uNoveltyFilms) {
+        novitaHomeItems(m3uNoveltyFilms, NOVITA_HOME_M3U_LIMIT)
+    }
     val homeRecentSeries = remember(recentSeries) { novitaHomeItems(recentSeries) }
 
     val filmItemFocusRequesters = remember(homeRecentFilms) {
         homeRecentFilms.associate { it.streamId to FocusRequester() }
+    }
+    val m3uFilmFocusRequesters = remember(homeM3uFilms) {
+        homeM3uFilms.associate { it.streamId to FocusRequester() }
     }
     val serieItemFocusRequesters = remember(homeRecentSeries) {
         homeRecentSeries.associate { it.seriesId to FocusRequester() }
@@ -335,6 +355,125 @@ fun NovitaSection(
                     }
                 }
             }
+            if (m3uNoveltyFilms.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(scale.dp(18f)))
+                // Novità delle liste M3U: riga separata, non mescolata con
+                // quelle Xtream, perché l'idoneità è un'altra cosa (comparsa
+                // dopo la baseline, non data di aggiunta del provider).
+                Column(modifier = rowsBringIntoView.rowModifier(ROW_M3U)) {
+                    Text(
+                        text = M3U_NOVITA_HOME_TITLE,
+                        color = FvpColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .padding(start = scale.focusSafePadding, bottom = scale.dp(8f))
+                            .testTag("novita_m3u_title"),
+                    )
+                    LazyRow(
+                        state = m3uFilmsListState,
+                        horizontalArrangement = Arrangement.spacedBy(scale.dp(12f)),
+                        contentPadding = PaddingValues(scale.focusSafePadding),
+                        modifier = Modifier.fillMaxWidth().testTag("novita_m3u_row"),
+                    ) {
+                        itemsIndexed(homeM3uFilms, key = { _, f -> f.streamId }) { index, film ->
+                            val isFav = favorites.any { it.id == "vod_${film.streamId}" }
+                            val filmProgress = progress[ProgressKeys.movie(film.streamId)]
+                            val itemFr = remember(film.streamId, m3uFilmFocusRequesters) {
+                                m3uFilmFocusRequesters[film.streamId] ?: FocusRequester()
+                            }
+                            var focused by remember(film.streamId) { mutableStateOf(false) }
+                            Card(
+                                // OK avvia subito la riproduzione: le voci delle
+                                // liste non hanno una scheda da mostrare.
+                                onClick = { onPlayFilm(film) },
+                                modifier = Modifier
+                                    .width(scale.dp(140f))
+                                    .testTag("novita_m3u_film_${film.streamId}")
+                                    .focusRequester(itemFr)
+                                    .then(
+                                        if (index == 0 && continueEntries.isEmpty() &&
+                                            recentFilms.isEmpty()
+                                        ) {
+                                            Modifier.focusRequester(contentFocusRequester)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .onFocusChanged { focusState ->
+                                        focused = focusState.isFocused
+                                        if (focusState.isFocused) {
+                                            rowsBringIntoView.onRowFocused(ROW_M3U)
+                                        }
+                                    },
+                                scale = CardDefaults.scale(focusedScale = 1.04f),
+                                border = CardDefaults.border(focusedBorder = Border(BorderStroke(2.dp, FvpColors.GreenFocus))),
+                                colors = CardDefaults.colors(containerColor = FvpColors.Surface),
+                                shape = CardDefaults.shape(shape = RoundedCornerShape(scale.dp(10f))),
+                            ) {
+                                Column(modifier = Modifier.padding(scale.dp(4f))) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(scale.dp(140f))
+                                            .height(scale.dp(200f))
+                                            .clip(RoundedCornerShape(scale.dp(10f))),
+                                    ) {
+                                        CatalogPosterImage(
+                                            imageUrl = film.streamIcon,
+                                            title = film.name,
+                                            scale = scale,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                        WatchProgressLine(
+                                            progress = filmProgress,
+                                            scale = scale,
+                                            modifier = Modifier.align(Alignment.BottomCenter),
+                                        )
+                                        if (filmProgress?.isWatched == true) {
+                                            WatchSeenBadge(
+                                                scale = scale,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(scale.dp(6f))
+                                                    .testTag("novita_m3u_film_${film.streamId}_seen"),
+                                            )
+                                        }
+                                        if (isFav) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(scale.dp(6f))
+                                                    .size(scale.dp(22f))
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xCC1C1C1E))
+                                                    .testTag("novita_m3u_film_${film.streamId}_fav_star"),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(text = "★", color = Color(0xFFFBBF24), fontSize = scale.sp(12f))
+                                            }
+                                        }
+                                    }
+                                    FocusMarqueeText(
+                                        text = film.name,
+                                        focused = focused,
+                                        modifier = Modifier.padding(top = scale.dp(6f)).width(scale.dp(140f)),
+                                    )
+                                    if (m3uSourceLabels.size > 1) {
+                                        val sourceId = SourceIds.sourceOf(film.streamId)
+                                        val label = sourceId?.let { m3uSourceLabels[it] }
+                                        if (label != null) {
+                                            Text(
+                                                text = label,
+                                                color = FvpColors.TextSecondary,
+                                                modifier = Modifier.width(scale.dp(140f)),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(scale.dp(18f)))
             Column(modifier = rowsBringIntoView.rowModifier(ROW_SERIES)) {
                 Text(
@@ -474,7 +613,11 @@ fun NovitaSection(
 /** Indici stabili delle righe di Novità, usati per il ritorno in vista del focus. */
 private const val ROW_CONTINUE = 0
 private const val ROW_FILMS = 1
-private const val ROW_SERIES = 2
+private const val ROW_M3U = 2
+private const val ROW_SERIES = 3
+
+/** Titolo della riga NOVITÀ delle liste M3U in Home. */
+const val M3U_NOVITA_HOME_TITLE: String = "NOVITÀ LISTE M3U"
 
 internal fun isFullyVisibleInViewport(content: Rect?, viewport: Rect?): Boolean {
     if (content == null || viewport == null) return false

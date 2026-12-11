@@ -29,6 +29,13 @@ import kotlinx.serialization.Serializable
  *   direttive pensate per il player, non per le immagini.
  * @property logoReferer `#EXTVLCOPT:http-logo-referrer` (o
  *   `http-logo-referer`) della voce: il Referer per la sola copertina.
+ * @property publishedAt `tvg-published` dell'`#EXTINF` in secondi epoch: la
+ *   data di pubblicazione sul sito. È un'estensione concordata, non un
+ *   attributo standard: `null` quando la lista non la dichiara. Vedi
+ *   [M3uDates].
+ * @property addedAt `tvg-added` dell'`#EXTINF` in secondi epoch: la data in cui
+ *   la voce è entrata nella lista, sempre dichiarata dalla lista e sempre
+ *   facoltativa.
  */
 @Serializable
 data class M3uEntry(
@@ -42,6 +49,8 @@ data class M3uEntry(
     val referer: String? = null,
     val logoUserAgent: String? = null,
     val logoReferer: String? = null,
+    val publishedAt: Long? = null,
+    val addedAt: Long? = null,
 ) {
 
     /**

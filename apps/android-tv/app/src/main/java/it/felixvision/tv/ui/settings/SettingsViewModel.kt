@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import it.felixvision.tv.AppContainer
 import it.felixvision.tv.BuildConfig
+import it.felixvision.tv.core.AppLog
 import it.felixvision.tv.data.backup.BackupRelayApi
 import it.felixvision.tv.data.backup.BackupRepository
 import it.felixvision.tv.data.pairing.ApiResult
@@ -18,6 +19,8 @@ import it.felixvision.tv.data.protection.ProtectedSession
 import it.felixvision.tv.data.log.IssueEntry
 import it.felixvision.tv.data.log.IssueLog
 import it.felixvision.tv.data.sources.M3uErrorRow
+import it.felixvision.tv.data.sources.RemovalAction
+import it.felixvision.tv.data.sources.RemovalReverification
 import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.Sources
 import it.felixvision.tv.data.sources.SourceType
@@ -38,6 +41,8 @@ import it.felixvision.tv.data.update.UpdateChecker
 import it.felixvision.tv.data.update.UpdateClient
 import it.felixvision.tv.data.update.UpdateInstaller
 import it.felixvision.tv.data.update.apkFileForVersion
+import it.felixvision.tv.data.m3u.M3uNoveltyAction
+import it.felixvision.tv.data.m3u.M3uNoveltyNotice
 import it.felixvision.tv.data.xtream.LoginResult
 import it.felixvision.tv.data.xtream.ServerAddress
 import it.felixvision.tv.data.xtream.ServerInput
@@ -90,6 +95,16 @@ data class ProtectedSummary(val hasPin: Boolean = false)
 fun protectedSettingsLine(summary: ProtectedSummary): String =
     if (summary.hasPin) "PIN impostato" else "PIN non impostato"
 
+/**
+ * La spiegazione di una conferma rifiutata **con il suo motivo**.
+ *
+ * Testo e motivo viaggiano insieme in un valore solo: prima erano due parametri
+ * paralleli e il cablaggio ne perdeva uno (il testo arrivava alla pagina, il
+ * motivo no: "Riprova" non compariva più). Con un tipo unico non si può mostrare
+ * il testo senza avere il motivo che lo ha prodotto.
+ */
+data class RemovalRefusal(val reason: RemovalAction.Stale.Reason, val text: String)
+
 data class SettingsUiState(
     val username: String = "",
     val serverHost: String = "",
@@ -132,6 +147,43 @@ data class SettingsUiState(
      * quelle svuotate. La card mostra quante sono, la pagina le elenca.
      */
     val logEntries: List<IssueEntry> = emptyList(),
+    /**
+     * Righe del pannello "Storico delle date": una per lista il cui storico è
+     * fermo in attesa di una decisione. Vuota quando va tutto bene.
+     */
+    val noveltyRows: List<M3uNoveltyRow> = emptyList(),
+    /** Esito dell'ultima azione sulla verifica, da mostrare per un momento. */
+    val noveltyMessage: String? = null,
+    /**
+     * Sezione **"Liste non più nell'indice"**: la proposta di rimozione da
+     * confermare (`null` quando non c'è niente da chiedere). È una conferma
+     * distinta da [noveltyRows], che riguarda le voci dentro una lista.
+     */
+    val removalRow: M3uRemovalRow? = null,
+    /** Esito dell'ultima azione sulla rimozione. */
+    val removalMessage: String? = null,
+    /**
+     * Perché l'ultima conferma è stata rifiutata (`null` se non c'è un rifiuto).
+     *
+     * È il **motivo**, non il testo: la pagina decide se offrire "Riprova"
+     * guardando questo, non confrontando la frase mostrata. Confrontare il testo
+     * è quello che ha rotto il pulsante: appena la spiegazione ha guadagnato il
+     * motivo tecnico fra parentesi, l'uguaglianza con la costante è diventata
+     * falsa e "Riprova" non è più comparso.
+     */
+    val removalRefusal: RemovalRefusal? = null,
+    /**
+     * Esito di una conferma che **non si è potuta applicare** perché l'indice è
+     * cambiato mentre il pannello era aperto: resta a schermo anche quando la
+     * proposta viene sostituita, perché è la spiegazione del perché non è
+     * successo niente.
+     */
+    val removalNotice: String? = null,
+    /**
+     * Nomi delle liste già confermate fuori indice: restano righe della pagina
+     * (con interruttore e dati intatti) ma non entrano nel catalogo.
+     */
+    val removedNames: List<String> = emptyList(),
 ) {
     val isDownloadingUpdate: Boolean
         get() = updateStatus is AppUpdateStatus.Downloading
@@ -297,6 +349,13 @@ class SettingsViewModel(
         viewModelScope.launch {
             container.m3uSourceService.indexError.collect { refreshM3uErrors() }
         }
+        // Proposta di rimozione: il Log la vede subito perché passa dalle righe
+        // d'errore, la pagina no. Senza questo, una proposta nata mentre le
+        // Impostazioni erano già aperte non comparirebbe in "Liste M3U" finché
+        // non cambia qualcos'altro (un interruttore, uno spostamento).
+        viewModelScope.launch {
+            container.m3uSourceService.pendingRemoval.collect { refreshRemovalRow() }
+        }
         // Log dei problemi permanenti: la card e la pagina lo leggono da qui.
         viewModelScope.launch {
             container.issueLogStore.entries.collect { entries ->
@@ -389,7 +448,14 @@ class SettingsViewModel(
         refreshServerLabel()
         refreshProtectedSummary()
         refreshAccountInfo()
-        viewModelScope.launch { runCatching { container.m3uIssueCollector.refresh() } }
+        viewModelScope.launch {
+            // All'apertura delle Impostazioni la proposta può essere cambiata
+            // mentre la schermata era chiusa: si rilegge dallo store e il Log si
+            // riallinea di conseguenza.
+            runCatching { container.m3uSourceService.loadPendingRemoval() }
+            refreshSources()
+            runCatching { container.m3uIssueCollector.refresh() }
+        }
         recheckInstallPermission()
         checkForUpdates()
         if (pairingVisible) return
@@ -693,6 +759,280 @@ class SettingsViewModel(
         val errors = container.m3uSourceService.errorRows(sources)
         val listsVisible = container.sourceRepository.listsVisible()
         _ui.update { it.copy(sources = sources, m3uErrors = errors, listsVisible = listsVisible) }
+        refreshNoveltyRows()
+        refreshRemovalRow()
+    }
+
+    /**
+     * Rilegge lo stato dello storico di ogni lista e riempie il pannello.
+     * Volutamente passivo: legge la copia in memoria o su disco, non scarica.
+     */
+    /**
+     * Legge la proposta di rimozione dal servizio (copia su disco compresa) e la
+     * trasforma nella riga del pannello. Volutamente passiva: non scarica.
+     */
+    private suspend fun refreshRemovalRow() {
+        val pending = runCatching { container.m3uSourceService.pendingRemoval.value }.getOrNull()
+        val names = runCatching { container.m3uSourceService.pendingRemovalNames() }
+            .getOrDefault(emptyList())
+        val removed = runCatching {
+            // Solo il nome: la posizione (`M2`) è quella delle liste **in elenco**
+            // e si ricompatta quando una lista esce, quindi mostrarla qui darebbe
+            // due righe con lo stesso numero. Il nome del file basta a riconoscere
+            // la lista, e l'indirizzo non si mostra mai.
+            val urls = container.m3uSourceService.removedListUrls().toSet()
+            val stored = container.sourceRepository.storedM3uSources()
+            val names = Sources.displayNames(stored)
+            stored
+                .filter { it.m3uUrl != null && it.m3uUrl in urls }
+                .map { source -> names[source.id] ?: Sources.fileNameOf(source.m3uUrl) }
+        }.getOrDefault(emptyList())
+        val row = pending?.let { proposal ->
+            M3uRemovalPanel.row(
+                titles = names,
+                count = proposal.removed.size,
+                proposedAt = proposal.proposedAtMillis.takeIf { it > 0L }
+                    ?.let { millis -> formatMoment(millis) }
+                    .orEmpty(),
+                fingerprint = proposal.fingerprint,
+                suspect = proposal.suspect,
+                unverified = proposal.unverified,
+            )
+        }
+        _ui.update { current ->
+            // Stessa proposta di prima? Allora è una semplice rilettura e non si
+            // tocca la UI (evita di ricomporre la pagina a ogni emissione).
+            if (current.removalRow == row && current.removedNames == removed) {
+                return@update current
+            }
+            current.copy(removalRow = row, removedNames = removed)
+        }
+    }
+
+    /** Data e ora locali di un istante, per datare la verifica. */
+    private fun formatMoment(millis: Long): String =
+        java.time.Instant.ofEpochMilli(millis)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+
+    /** Conferma la rimozione **esaminata**: vale solo per quell'impronta. */
+    fun confirmRemoval(fingerprint: String) {
+        viewModelScope.launch {
+            // La conferma rilegge l'indice prima di applicare: se non ci riesce
+            // (o se è cambiato) non toglie niente e conserva la proposta. La
+            // spiegazione mostrata dipende dal motivo, non da un "non si sa".
+            val action = runCatching {
+                container.m3uSourceService.confirmRemoval(fingerprint)
+            }.getOrElse {
+                AppLog.warn("Rimozione: la conferma non è finita", it)
+                RemovalAction.Unavailable(it.message.orEmpty())
+            }
+            // Una riga per ogni conferma: esito e motivo tecnico della rilettura.
+            // Sull'apparecchio il Log non diceva niente delle liste M3U, quindi
+            // una rilettura fallita non lasciava traccia (e "Lista non
+            // raggiungibile" non si poteva distinguere da un indice raggiunto e
+            // troppo corto).
+            AppLog.info(
+                "Rimozione: ${removalActionText(action)}" +
+                    (container.m3uSourceService.lastRecheckProblem?.let { " — $it" } ?: "") +
+                    " — indice: " + container.m3uSourceService.entriesForLog(),
+            )
+            if (action is RemovalAction.Applied) {
+                container.sourceRepository.notifyChanged()
+            }
+            // Come sopra: lo stato si rilegge prima di scrivere il messaggio.
+            refreshSources()
+            _ui.update {
+                it.copy(
+                    // Con un rifiuto la spiegazione la porta già `removalRefusal`:
+                    // scriverla anche qui lasciava a schermo **due** frasi quasi
+                    // uguali, una con il motivo tecnico e una senza.
+                    removalMessage = if (action is RemovalAction.Stale) null
+                    else removalActionText(action),
+                    // Se la conferma è stata rifiutata, la spiegazione resta
+                    // visibile anche se la proposta a schermo nel frattempo cambia.
+                    removalNotice = if (action is RemovalAction.Stale) {
+                        staleTextWithReason(action.reason)
+                    } else {
+                        null
+                    },
+                    removalRefusal = (action as? RemovalAction.Stale)?.let {
+                        RemovalRefusal(it.reason, staleTextWithReason(it.reason))
+                    },
+                )
+            }
+            runCatching { container.m3uIssueCollector.refresh() }
+        }
+    }
+
+    /**
+     * "Riprova" dopo una conferma rifiutata perché l'indice non era leggibile:
+     * rilegge l'indice e applica la proposta se è ancora valida. Niente catalogo
+     * aggiornato, niente seconda verifica: una sola lettura.
+     */
+    fun retryRemoval() {
+        viewModelScope.launch {
+            val outcome = runCatching {
+                container.m3uSourceService.reverifyRemoval()
+            }.getOrElse {
+                RemovalReverification.Unavailable(it.message.orEmpty())
+            }
+            // Il "riprova" **non** toglie niente dal catalogo: rinnova solo la
+            // verifica. La rimozione resta dietro a un nuovo OK esplicito.
+            refreshSources()
+            _ui.update {
+                it.copy(
+                    removalMessage = if (outcome is RemovalReverification.Refused) null
+                    else reverifyText(outcome),
+                    removalNotice = when (outcome) {
+                        is RemovalReverification.Refused -> staleText(outcome.reason)
+                        else -> null
+                    },
+                    removalRefusal = (outcome as? RemovalReverification.Refused)?.let {
+                        RemovalRefusal(it.reason, staleText(it.reason))
+                    },
+                )
+            }
+            runCatching { container.m3uIssueCollector.refresh() }
+        }
+    }
+
+    private fun reverifyText(outcome: RemovalReverification): String = when (outcome) {
+        is RemovalReverification.Verified -> M3uRemovalPanel.REVERIFIED
+        is RemovalReverification.Refused -> staleText(outcome.reason)
+        RemovalReverification.NothingPending -> "Non c'è più niente da confermare."
+        is RemovalReverification.Unavailable ->
+            if (outcome.reason.isBlank()) "Azione non disponibile adesso."
+            else "Azione non disponibile: ${outcome.reason}."
+    }
+
+    /** Annulla la verifica: niente cambia, le liste restano attive. */
+    fun dismissRemoval() {
+        viewModelScope.launch {
+            runCatching { container.m3uSourceService.dismissRemoval() }
+            // Prima si rilegge lo stato (la proposta non c'è più), poi si scrive
+            // l'esito: al contrario il riquadro sparirebbe portandosi via il
+            // messaggio appena messo.
+            refreshSources()
+            _ui.update {
+                it.copy(
+                    removalMessage = M3uRemovalPanel.DISMISS_DONE,
+                    removalNotice = null,
+                    removalRefusal = null,
+                )
+            }
+            runCatching { container.m3uIssueCollector.refresh() }
+        }
+    }
+
+    private fun removalActionText(action: RemovalAction): String = when (action) {
+        is RemovalAction.Applied ->
+            if (action.removed == 1) {
+                "Fatto: 1 lista esce dal catalogo. Copia, storico, preferiti e scelte restano."
+            } else {
+                "Fatto: ${action.removed} liste escono dal catalogo. Copia, storico, preferiti e scelte restano."
+            }
+        is RemovalAction.Stale -> staleText(action.reason)
+        RemovalAction.Busy -> "C'è già una verifica in corso: aspetta che finisca."
+        RemovalAction.NothingPending -> "Non c'è più niente da confermare."
+        is RemovalAction.Unavailable ->
+            if (action.reason.isBlank()) "Azione non disponibile adesso."
+            else "Azione non disponibile: ${action.reason}."
+    }
+
+    /**
+     * Come [staleText], ma per un rifiuto dovuto a una rilettura fallita aggiunge
+     * il motivo tecnico (rete, risposta incompleta, contenuto, indice troppo
+     * grande): senza, l'utente vede un "no" e non sa se riprovare, aspettare o
+     * correggere l'indice.
+     */
+    private fun staleTextWithReason(reason: RemovalAction.Stale.Reason): String {
+        val base = staleText(reason)
+        if (reason != RemovalAction.Stale.Reason.Unreadable) return base
+        val why = container.m3uSourceService.lastRecheckProblem ?: return base
+        return "$base ($why)"
+    }
+
+    private fun staleText(reason: RemovalAction.Stale.Reason): String = when (reason) {
+        // La proposta è rimasta senza verifica: non c'è un contenuto esaminato.
+        RemovalAction.Stale.Reason.UnverifiedLapse -> M3uRemovalPanel.NOT_VERIFIED
+        // L'indice riletto non è più quello dell'anteprima.
+        RemovalAction.Stale.Reason.Changed -> M3uRemovalPanel.STALE
+        // Nessuna certezza sul contenuto attuale: non si applica "alla cieca".
+        RemovalAction.Stale.Reason.Unreadable -> M3uRemovalPanel.UNREADABLE
+        // Una delle liste è tornata: non c'è più niente da rimuovere.
+        RemovalAction.Stale.Reason.Returned -> M3uRemovalPanel.RETURNED
+        // Qualcosa è cambiato durante la richiesta: conferma annullata.
+        RemovalAction.Stale.Reason.Superseded -> M3uRemovalPanel.SUPERSEDED
+    }
+
+    private suspend fun refreshNoveltyRows() {
+        val sources = runCatching { container.sourceRepository.sources() }.getOrDefault(emptyList())
+        val names = Sources.displayNames(sources)
+        val rows = Sources.m3uPageOrder(sources).mapNotNull { source ->
+            val review = runCatching { container.m3uSourceService.noveltyReview(source) }.getOrNull()
+            M3uNoveltyPanel.row(
+                sourceId = source.id,
+                label = source.label,
+                name = names[source.id] ?: Sources.typeName(source.type),
+                review = review,
+            )
+        }
+        _ui.update { it.copy(noveltyRows = rows) }
+    }
+
+    /** Conferma la lettura esaminata: vale solo per il contenuto con quell'impronta. */
+    fun confirmNovelty(sourceId: String, fingerprint: String) {
+        val source = _ui.value.sources.firstOrNull { it.id == sourceId } ?: return
+        viewModelScope.launch {
+            // Si ricontrolla il contenuto: la lista può essere cambiata mentre il
+            // pannello era aperto.
+            // `forceRefresh = false`: se la copia in memoria non è scaduta arriva
+            // quella (il pannello l'ha vista), così una conferma appena proposta
+            // non risulta scaduta solo perché il pannello ha riaperto la lista.
+            runCatching { container.m3uSourceService.playlist(source) }
+            val action = runCatching {
+                container.m3uSourceService.confirmNovelty(source, fingerprint)
+            }.getOrElse { M3uNoveltyAction.Unavailable(it.message.orEmpty()) }
+            _ui.update { it.copy(noveltyMessage = noveltyActionText(action)) }
+            refreshNoveltyRows()
+        }
+    }
+
+    /** Riallinea lo storico dopo la correzione dell'ora, senza riscrivere le date. */
+    fun alignNoveltyClock(sourceId: String) {
+        val source = _ui.value.sources.firstOrNull { it.id == sourceId } ?: return
+        viewModelScope.launch {
+            val action = runCatching {
+                container.m3uSourceService.alignNoveltyClock(source)
+            }.getOrElse { M3uNoveltyAction.Unavailable(it.message.orEmpty()) }
+            _ui.update { it.copy(noveltyMessage = noveltyActionText(action)) }
+            refreshNoveltyRows()
+        }
+    }
+
+    /** Riscarica la lista e rifà la verifica: è l'unico modo per cambiare l'impronta. */
+    fun recheckNovelty(sourceId: String) {
+        val source = _ui.value.sources.firstOrNull { it.id == sourceId } ?: return
+        viewModelScope.launch {
+            runCatching { container.m3uSourceService.playlist(source, forceRefresh = true) }
+            _ui.update { it.copy(noveltyMessage = M3uNoveltyPanel.RECHECK_DONE) }
+            refreshNoveltyRows()
+        }
+    }
+
+    private fun noveltyActionText(action: M3uNoveltyAction): String = when (action) {
+        is M3uNoveltyAction.Applied ->
+            if (action.entering == 0) {
+                "Fatto: lo storico è aggiornato, nessuna voce entra in Novità."
+            } else {
+                "Fatto: lo storico è aggiornato, ${action.entering} voci entrano in Novità."
+            }
+        M3uNoveltyAction.Stale -> "La lista è cambiata: la verifica è stata rifatta, riguarda la nuova proposta."
+        M3uNoveltyAction.NothingPending -> "Non c'è più niente da confermare."
+        M3uNoveltyAction.Full -> "Storico pieno: non è stato scritto niente, nessuna voce rimossa."
+        is M3uNoveltyAction.Unavailable ->
+            if (action.reason.isBlank()) "Azione non disponibile adesso." else "Azione non disponibile: ${action.reason}."
     }
 
     /**

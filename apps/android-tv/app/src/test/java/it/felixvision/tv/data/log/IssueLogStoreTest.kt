@@ -50,6 +50,25 @@ class IssueLogStoreTest {
     }
 
     @Test
+    fun `clear tacita le righe ma non decide niente sulle proposte`() {
+        // "Svuota log" tocca solo il Log: la proposta di rimozione vive nel
+        // servizio (e su disco) e resta lì. Un comando che cancella righe non
+        // deve poter far sparire una domanda in attesa di risposta.
+        store.update(
+            listOf(
+                Issue(IssueLog.KEY_INDEX, "Indice non raggiungibile"),
+                Issue(IssueLog.KEY_REMOVALS, "Liste rimosse dall'indice: lista2.m3u"),
+            ),
+        )
+        store.clear()
+
+        assertTrue("il Log è vuoto", IssueLog.visible(store.entries.value).isEmpty())
+        // Le voci ci sono ancora, solo tacitate: è il Log, non la proposta.
+        assertEquals(2, store.entries.value.size)
+        assertTrue("tutte tacitate", store.entries.value.all { it.muted })
+    }
+
+    @Test
     fun `un problema rientrato e ripresentato dopo clear si vede`() {
         store.update(listOf(Issue("list:m2", "lista.m3u: non risponde")))
         store.clear()

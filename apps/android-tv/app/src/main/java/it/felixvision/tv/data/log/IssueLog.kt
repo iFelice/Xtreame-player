@@ -51,6 +51,13 @@ object IssueLog {
     /** Chiave dell'errore dell'indice delle liste. */
     const val KEY_INDEX = "index"
 
+    /**
+     * Chiave della proposta di rimozione in attesa. Non è un errore: è una
+     * domanda per l'utente (liste sparite dall'indice), e ha una riga sua,
+     * distinta da [KEY_INDEX] (indice non raggiungibile o non valido).
+     */
+    const val KEY_REMOVALS = "removals"
+
     /** Chiave dell'errore di una lista. */
     fun listKey(sourceId: String): String = "list:$sourceId"
 

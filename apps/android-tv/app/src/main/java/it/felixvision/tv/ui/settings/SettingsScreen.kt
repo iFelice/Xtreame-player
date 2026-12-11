@@ -258,6 +258,22 @@ fun SettingsScreen(
                     onToggle = { sourceId, enabled -> viewModel.setSourceEnabled(sourceId, enabled) },
                     onMoveUp = { sourceId -> viewModel.moveSource(sourceId, up = true) },
                     onMoveDown = { sourceId -> viewModel.moveSource(sourceId, up = false) },
+                    removalRow = state.removalRow,
+                    removalMessage = state.removalMessage,
+                    // Un valore solo, motivo e testo insieme: non è possibile
+                    // passarne uno senza l'altro (è quello che era successo).
+                    removalRefusal = state.removalRefusal,
+                    onConfirmRemoval = viewModel::confirmRemoval,
+                    onRetryRemoval = viewModel::retryRemoval,
+                    onDismissRemoval = viewModel::dismissRemoval,
+                    removedNames = state.removedNames,
+                    noveltyRows = state.noveltyRows,
+                    noveltyMessage = state.noveltyMessage,
+                    onConfirmNovelty = { sourceId, fingerprint ->
+                        viewModel.confirmNovelty(sourceId, fingerprint)
+                    },
+                    onAlignNoveltyClock = { sourceId -> viewModel.alignNoveltyClock(sourceId) },
+                    onRecheckNovelty = { sourceId -> viewModel.recheckNovelty(sourceId) },
                 )
             } else {
                 SettingsAccountPage(
