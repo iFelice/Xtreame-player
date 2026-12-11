@@ -886,6 +886,52 @@ testo con il motivo.
 condizione va legata al dato strutturato. Ogni volta che si arricchisce una
 frase mostrata, vanno riallineati i punti che la confrontavano.
 
+### 6.15 «Riprova» ancora assente in produzione: il motivo non arrivava alla pagina
+
+Riportato con la build `f4820d8f`, un **solo** tocco su «Conferma la rimozione»,
+server 8099 spento:
+
+```
+Indice M3U: rilettura voci=1 fallita: Lista non raggiungibile
+Rimozione: Niente è cambiato: l'indice non è stato riletto… — Lista non
+raggiungibile — indice: v1=http/indice
+```
+
+Il testo con `(Lista non raggiungibile)` c'è, `Riprova` no. Due frasi di rifiuto
+a schermo, una **con** il motivo e una **senza**.
+
+**Causa (catena di tre errori miei, tutti da §6.12 in poi).**
+
+1. La pagina decideva `showRetry` confrontando il **testo** con la costante:
+   incompatibile con l'aggiunta del motivo fra parentesi (`2c2c8ef7`).
+2. Il motivo veniva passato come **secondo parametro** accanto al testo
+   (`removalNotice` + `removalRefusal`): `SettingsScreen` passava solo il primo.
+   Il motivo restava `null`, quindi la condizione era falsa **sempre**, in
+   produzione. I test della pagina erano verdi perché il parametro lo passavano
+   a mano.
+3. `removalMessage` scriveva la stessa spiegazione **senza** il motivo: a schermo
+   due frasi quasi uguali. È la coppia segnalata.
+
+**Correzione (`db24fba4`, `15ca3f4e`).**
+
+- Il rifiuto è **un valore solo**: `RemovalRefusal(reason, text)` in
+  `SettingsUiState`, passato alla pagina con un solo parametro che porta anche il
+  testo mostrato. Dimenticare il passaggio ora fa sparire **anche la frase**:
+  l'errore è visibile, non silenzioso. Il tipo è l'unico modo per impedire che
+  testo e motivo divergano.
+- Con un rifiuto `removalMessage` resta `null`: una sola frase a schermo, quella
+  con il motivo.
+- `Riprova` compare quando `removalRefusal?.reason == Unreadable`.
+
+**Lezione.** Un test che passa a mano il parametro alla pagina non prova il
+cablaggio. Quando due dati devono restare coerenti, vanno fusi in un tipo: la
+loro separazione è il difetto, non la dimenticanza che lo ha rivelato.
+
+**Da verificare sulla build `15ca3f4e`:** rifiuto con server spento ⇒ **una**
+frase, con `(Lista non raggiungibile)`, e `Riprova` presente; poi `Riprova` con
+server acceso ⇒ «Verifica rifatta…», `Riprova` sparisce e il focus resta su
+«Conferma la rimozione».
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
