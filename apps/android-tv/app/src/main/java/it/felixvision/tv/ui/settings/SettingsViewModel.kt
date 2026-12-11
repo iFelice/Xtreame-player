@@ -844,7 +844,11 @@ class SettingsViewModel(
             refreshSources()
             _ui.update {
                 it.copy(
-                    removalMessage = removalActionText(action),
+                    // Con un rifiuto la spiegazione la porta già `removalRefusal`:
+                    // scriverla anche qui lasciava a schermo **due** frasi quasi
+                    // uguali, una con il motivo tecnico e una senza.
+                    removalMessage = if (action is RemovalAction.Stale) null
+                    else removalActionText(action),
                     // Se la conferma è stata rifiutata, la spiegazione resta
                     // visibile anche se la proposta a schermo nel frattempo cambia.
                     removalNotice = if (action is RemovalAction.Stale) {
@@ -878,7 +882,8 @@ class SettingsViewModel(
             refreshSources()
             _ui.update {
                 it.copy(
-                    removalMessage = reverifyText(outcome),
+                    removalMessage = if (outcome is RemovalReverification.Refused) null
+                    else reverifyText(outcome),
                     removalNotice = when (outcome) {
                         is RemovalReverification.Refused -> staleText(outcome.reason)
                         else -> null
