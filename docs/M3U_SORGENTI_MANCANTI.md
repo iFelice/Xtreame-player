@@ -842,6 +842,50 @@ adb logcat -s FelixVP | grep "Indice M3U"
   timeout, e distingue P2 dal server che risponde.
 - `rilettura … fallita: …` subito dopo una conferma ⇒ P2/P3 con il motivo.
 
+### 6.14 «Riprova» sparito dopo un rifiuto (build `faf96ed1`)
+
+Riportato sull'AVD `fvp-c3`: dopo un rifiuto «Niente è cambiato… (Lista non
+raggiungibile)», nel riquadro restano solo **«Conferma la rimozione»** e
+**«Annulla la verifica»**: manca «Riprova». Il focus finisce sulla voce del menu
+Impostazioni, e così il recupero del focus introdotto in `d205943a` non è
+verificabile (quel recupero scatta proprio quando «Riprova» sparisce).
+
+**Causa: un difetto introdotto nella correzione di §6.12.**
+
+La pagina decideva se mostrare «Riprova» confrontando il **testo** con la
+costante:
+
+```kotlin
+val showRetry = notice == M3uRemovalPanel.UNREADABLE   // sbagliato
+```
+
+Quando la spiegazione ha guadagnato il motivo tecnico fra parentesi
+(`staleTextWithReason`, §6.12), il testo mostrato è diventato
+`UNREADABLE + " (Lista non raggiungibile)"`: l'uguaglianza è falsa, il pulsante
+non nasce più. Le due correzioni erano incompatibili e non c'era un test che le
+tenesse insieme — i test della pagina passavano la costante **nuda**, mai il
+testo con il motivo.
+
+**Correzione (`2c2c8ef7`, `c4d2d40c`).**
+
+- La pagina riceve il **motivo** (`SettingsUiState.removalRefusal:
+  RemovalAction.Stale.Reason?`) oltre al testo, e decide su quello:
+  `showRetry = refusal == Unreadable`. Il testo resta solo da mostrare.
+- Il ViewModel popola il motivo da `confirmRemoval` e da `reverifyRemoval`, e lo
+  azzera su annullamento.
+- **Focus**: il recupero su «Conferma» avviene solo quando «Riprova» **sparisce**
+  (cioè è arrivato un esito). Al primo disegno non si tocca niente — un
+  `LaunchedEffect` senza questa guardia avrebbe rubato il focus che la pagina
+  mette sulla prima lista entrando in Impostazioni.
+- **Test**: «Riprova» presente con la spiegazione che porta
+  `(Lista non raggiungibile)`; assente per un motivo che rileggere non risolve
+  (`Changed`); il test del riquadro ora cambia **motivo e testo insieme**, come
+  fa il ViewModel.
+
+**Lezione.** Non si decide con `==` su un testo destinato a cambiare: la
+condizione va legata al dato strutturato. Ogni volta che si arricchisce una
+frase mostrata, vanno riallineati i punti che la confrontavano.
+
 ### 6.4 C4 — non toccare Xtream
 
 Nessuna modifica a `enabledSources()` per l'account, al filtro degli archivi né
