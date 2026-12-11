@@ -248,6 +248,10 @@ class M3uRemovalPanelScreenTest {
         // FocusRequester, che in Robolectric non si può pilotare come col
         // telecomando): resta il testo dell'esito e il comando di conferma.
         var notice by mutableStateOf<String?>(M3uRemovalPanel.UNREADABLE)
+        // Il motivo viaggia con il testo: è quello che decide se "Riprova" c'è.
+        var refusal by mutableStateOf<RemovalAction.Stale.Reason?>(
+            RemovalAction.Stale.Reason.Unreadable,
+        )
         rule.setContent {
             FvpTheme {
                 M3uListsPage(
@@ -256,7 +260,7 @@ class M3uRemovalPanelScreenTest {
                     scale = scale,
                     removalRow = row(),
                     removalNotice = notice,
-                    removalRefusal = RemovalAction.Stale.Reason.Unreadable,
+                    removalRefusal = refusal,
                     onConfirmRemoval = {},
                     onDismissRemoval = {},
                 )
@@ -270,6 +274,8 @@ class M3uRemovalPanelScreenTest {
         // L'esito del "riprova" toglie il pulsante (non c'è più un motivo per
         // riprovare): il focus deve restare **dentro il riquadro**, non uscire.
         notice = M3uRemovalPanel.REVERIFIED
+        // L'esito del "riprova" è un successo: nessun rifiuto da mostrare.
+        refusal = null
         rule.waitForIdle()
 
         rule.onNodeWithTag("settings_m3u_removal_retry").assertDoesNotExist()
