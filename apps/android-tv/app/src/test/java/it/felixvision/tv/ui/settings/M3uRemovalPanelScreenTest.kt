@@ -61,8 +61,7 @@ class M3uRemovalPanelScreenTest {
     private fun page(
         removalRow: M3uRemovalRow?,
         removedNames: List<String> = emptyList(),
-        notice: String? = null,
-        refusal: RemovalAction.Stale.Reason? = null,
+        refusal: RemovalRefusal? = null,
         onConfirm: (String) -> Unit = {},
         onRetry: () -> Unit = {},
         onDismiss: () -> Unit = {},
@@ -75,7 +74,6 @@ class M3uRemovalPanelScreenTest {
                     scale = scale,
                     removalRow = removalRow,
                     removedNames = removedNames,
-                    removalNotice = notice,
                     removalRefusal = refusal,
                     onConfirmRemoval = onConfirm,
                     onRetryRemoval = onRetry,
@@ -194,8 +192,10 @@ class M3uRemovalPanelScreenTest {
         var retried = 0
         page(
             removalRow = row(),
-            notice = M3uRemovalPanel.UNREADABLE,
-            refusal = RemovalAction.Stale.Reason.Unreadable,
+            refusal = RemovalRefusal(
+                RemovalAction.Stale.Reason.Unreadable,
+                M3uRemovalPanel.UNREADABLE,
+            ),
             onRetry = { retried++ },
         )
 
@@ -219,8 +219,10 @@ class M3uRemovalPanelScreenTest {
         // parentesi l'uguaglianza era falsa e il pulsante non nasceva più.
         page(
             removalRow = row(),
-            notice = M3uRemovalPanel.UNREADABLE + " (Lista non raggiungibile)",
-            refusal = RemovalAction.Stale.Reason.Unreadable,
+            refusal = RemovalRefusal(
+                RemovalAction.Stale.Reason.Unreadable,
+                M3uRemovalPanel.UNREADABLE + " (Lista non raggiungibile)",
+            ),
         )
 
         rule.onNodeWithTag("settings_m3u_removal_retry").assertIsDisplayed()
@@ -234,8 +236,7 @@ class M3uRemovalPanelScreenTest {
         // quindi il comando sarebbe una promessa vuota.
         page(
             removalRow = row(),
-            notice = M3uRemovalPanel.STALE,
-            refusal = RemovalAction.Stale.Reason.Changed,
+            refusal = RemovalRefusal(RemovalAction.Stale.Reason.Changed, M3uRemovalPanel.STALE),
         )
 
         rule.onNodeWithTag("settings_m3u_removal_retry").assertDoesNotExist()
@@ -243,14 +244,14 @@ class M3uRemovalPanelScreenTest {
 
     @Test
     fun `dopo un esito riuscito il riquadro resta e offre ancora la conferma`() {
+        var message by mutableStateOf<String?>(null)
         // Il caso riportato: "Riprova" sparisce mentre è a fuoco. Qui si verifica
         // che il riquadro non si smonti (il focus è gestito nella pagina con un
         // FocusRequester, che in Robolectric non si può pilotare come col
         // telecomando): resta il testo dell'esito e il comando di conferma.
-        var notice by mutableStateOf<String?>(M3uRemovalPanel.UNREADABLE)
         // Il motivo viaggia con il testo: è quello che decide se "Riprova" c'è.
-        var refusal by mutableStateOf<RemovalAction.Stale.Reason?>(
-            RemovalAction.Stale.Reason.Unreadable,
+        var refusal by mutableStateOf<RemovalRefusal?>(
+            RemovalRefusal(RemovalAction.Stale.Reason.Unreadable, M3uRemovalPanel.UNREADABLE),
         )
         rule.setContent {
             FvpTheme {
@@ -259,8 +260,8 @@ class M3uRemovalPanelScreenTest {
                     listsVisible = true,
                     scale = scale,
                     removalRow = row(),
-                    removalNotice = notice,
                     removalRefusal = refusal,
+                    removalMessage = message,
                     onConfirmRemoval = {},
                     onDismissRemoval = {},
                 )
@@ -273,16 +274,17 @@ class M3uRemovalPanelScreenTest {
 
         // L'esito del "riprova" toglie il pulsante (non c'è più un motivo per
         // riprovare): il focus deve restare **dentro il riquadro**, non uscire.
-        notice = M3uRemovalPanel.REVERIFIED
-        // L'esito del "riprova" è un successo: nessun rifiuto da mostrare.
+        // L'esito del "riprova" è un successo: nessun rifiuto da mostrare, e il
+        // testo dell'esito arriva dal messaggio, non dal rifiuto.
         refusal = null
+        message = M3uRemovalPanel.REVERIFIED
         rule.waitForIdle()
 
         rule.onNodeWithTag("settings_m3u_removal_retry").assertDoesNotExist()
         // Il riquadro resta, con il suo comando di conferma disponibile.
         rule.onNodeWithTag("settings_m3u_removal_card").assertExists()
         rule.onNodeWithTag("settings_m3u_removal_confirm").assertExists().assertIsEnabled()
-        rule.onNodeWithTag("settings_m3u_removal_notice")
+        rule.onNodeWithTag("settings_m3u_removal_message")
             .assertTextContains(M3uRemovalPanel.REVERIFIED, substring = true)
     }
 
@@ -297,7 +299,7 @@ class M3uRemovalPanelScreenTest {
     fun `una conferma rifiutata resta spiegata a schermo`() {
         page(
             removalRow = row(suspect = true),
-            notice = M3uRemovalPanel.STALE,
+            refusal = RemovalRefusal(RemovalAction.Stale.Reason.Changed, M3uRemovalPanel.STALE),
         )
 
         rule.onNodeWithTag("settings_m3u_removal_notice").assertIsDisplayed()

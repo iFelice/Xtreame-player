@@ -95,6 +95,16 @@ data class ProtectedSummary(val hasPin: Boolean = false)
 fun protectedSettingsLine(summary: ProtectedSummary): String =
     if (summary.hasPin) "PIN impostato" else "PIN non impostato"
 
+/**
+ * La spiegazione di una conferma rifiutata **con il suo motivo**.
+ *
+ * Testo e motivo viaggiano insieme in un valore solo: prima erano due parametri
+ * paralleli e il cablaggio ne perdeva uno (il testo arrivava alla pagina, il
+ * motivo no: "Riprova" non compariva più). Con un tipo unico non si può mostrare
+ * il testo senza avere il motivo che lo ha prodotto.
+ */
+data class RemovalRefusal(val reason: RemovalAction.Stale.Reason, val text: String)
+
 data class SettingsUiState(
     val username: String = "",
     val serverHost: String = "",
@@ -161,7 +171,7 @@ data class SettingsUiState(
      * motivo tecnico fra parentesi, l'uguaglianza con la costante è diventata
      * falsa e "Riprova" non è più comparso.
      */
-    val removalRefusal: RemovalAction.Stale.Reason? = null,
+    val removalRefusal: RemovalRefusal? = null,
     /**
      * Esito di una conferma che **non si è potuta applicare** perché l'indice è
      * cambiato mentre il pannello era aperto: resta a schermo anche quando la
@@ -842,7 +852,9 @@ class SettingsViewModel(
                     } else {
                         null
                     },
-                    removalRefusal = (action as? RemovalAction.Stale)?.reason,
+                    removalRefusal = (action as? RemovalAction.Stale)?.let {
+                        RemovalRefusal(it.reason, staleTextWithReason(it.reason))
+                    },
                 )
             }
             runCatching { container.m3uIssueCollector.refresh() }
@@ -871,7 +883,9 @@ class SettingsViewModel(
                         is RemovalReverification.Refused -> staleText(outcome.reason)
                         else -> null
                     },
-                    removalRefusal = (outcome as? RemovalReverification.Refused)?.reason,
+                    removalRefusal = (outcome as? RemovalReverification.Refused)?.let {
+                        RemovalRefusal(it.reason, staleText(it.reason))
+                    },
                 )
             }
             runCatching { container.m3uIssueCollector.refresh() }

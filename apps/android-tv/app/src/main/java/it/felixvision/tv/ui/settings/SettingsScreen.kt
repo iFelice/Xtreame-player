@@ -260,7 +260,9 @@ fun SettingsScreen(
                     onMoveDown = { sourceId -> viewModel.moveSource(sourceId, up = false) },
                     removalRow = state.removalRow,
                     removalMessage = state.removalMessage,
-                    removalNotice = state.removalNotice,
+                    // Un valore solo, motivo e testo insieme: non è possibile
+                    // passarne uno senza l'altro (è quello che era successo).
+                    removalRefusal = state.removalRefusal,
                     onConfirmRemoval = viewModel::confirmRemoval,
                     onRetryRemoval = viewModel::retryRemoval,
                     onDismissRemoval = viewModel::dismissRemoval,

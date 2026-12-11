@@ -87,12 +87,14 @@ internal fun M3uListsPage(
     removalRow: M3uRemovalRow? = null,
     removalMessage: String? = null,
     /** Spiegazione di una conferma rifiutata: resta anche cambiando proposta. */
-    removalNotice: String? = null,
     /**
-     * Motivo del rifiuto: decide se offrire "Riprova". Non si confronta il testo
-     * mostrato, che contiene anche il dettaglio tecnico fra parentesi.
+     * Rifiuto da mostrare, con il suo motivo in un valore solo. Decide anche se
+     * offrire "Riprova": non si confronta il testo mostrato (che contiene il
+     * dettaglio tecnico fra parentesi) e non ci sono due parametri da tenere
+     * allineati — è la coppia persa in cablaggio che ha fatto sparire il
+     * pulsante.
      */
-    removalRefusal: RemovalAction.Stale.Reason? = null,
+    removalRefusal: RemovalRefusal? = null,
     onConfirmRemoval: (String) -> Unit = {},
     /** Rilegge l'indice e riapplica la proposta se è ancora valida ("Riprova"). */
     onRetryRemoval: () -> Unit = {},
@@ -231,7 +233,6 @@ internal fun M3uListsPage(
                 M3uRemovalCard(
                     row = removalRow,
                     message = removalMessage,
-                    notice = removalNotice,
                     refusal = removalRefusal,
                     scale = scale,
                     onConfirm = { onConfirmRemoval(removalRow.fingerprint) },
@@ -354,8 +355,7 @@ internal fun M3uListsPage(
 private fun M3uRemovalCard(
     row: M3uRemovalRow,
     message: String?,
-    notice: String?,
-    refusal: RemovalAction.Stale.Reason?,
+    refusal: RemovalRefusal?,
     scale: UiScale,
     onConfirm: () -> Unit,
     onRetry: () -> Unit,
@@ -373,11 +373,11 @@ private fun M3uRemovalCard(
     var hadCardFocus by remember { mutableStateOf(false) }
     // "Riprova" serve **solo** quando la rilettura non è riuscita: è l'unico caso
     // in cui rileggere può cambiare l'esito. Si guarda il motivo, non la frase.
-    val showRetry = refusal == RemovalAction.Stale.Reason.Unreadable
+    val showRetry = refusal?.reason == RemovalAction.Stale.Reason.Unreadable
     // Primo disegno: non si tocca il focus (ci pensa la pagina, che lo mette
     // sulla prima lista). Poi, a ogni cambio di motivo, si guarda cosa è sparito.
     var firstPass by remember { mutableStateOf(true) }
-    LaunchedEffect(refusal) {
+    LaunchedEffect(refusal?.reason) {
         if (firstPass) {
             firstPass = false
             return@LaunchedEffect
@@ -458,6 +458,7 @@ private fun M3uRemovalCard(
             fontSize = scale.settingsRowText,
             modifier = Modifier.testTag("settings_m3u_removal_dismiss_note"),
         )
+        val notice = refusal?.text
         if (notice != null) {
             Text(
                 text = notice,
