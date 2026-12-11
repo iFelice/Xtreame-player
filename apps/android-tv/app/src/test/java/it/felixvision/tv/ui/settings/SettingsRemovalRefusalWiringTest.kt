@@ -81,20 +81,20 @@ class SettingsRemovalRefusalWiringTest {
             // Proposta: `due` è nota (copia dell'indice) e l'indice letto non la
             // contiene. Il servizio del container usa le **sue** cartelle, quindi
             // si scrive la copia dove il servizio la legge.
-            val url = server.url("/indice.txt").toString()
             withContext(Dispatchers.IO) {
-                val service = container.m3uSourceService
                 // La proposta si salva a mano: è lo stato che l'utente vede
-                // quando ha davanti il riquadro da confermare.
+                // quando ha davanti il riquadro da confermare. Deve essere
+                // **verificata** (`unverified = false`, con un'impronta), altrimenti
+                // la conferma esce subito come "senza verifica" e non rilegge.
+                val prova = M3uRemovalRules.Pending(
+                    removed = listOf(due),
+                    proposedAtMillis = 1L,
+                    fingerprint = M3uRemovalRules.fingerprint(listOf(uno, due)),
+                    unverified = false,
+                )
                 M3uRemovalStore(ApplicationProvider.getApplicationContext<Context>().filesDir)
-                    .save(
-                        M3uRemovalRules.Pending(
-                            removed = listOf(due),
-                            proposedAtMillis = 1L,
-                            fingerprint = M3uRemovalRules.fingerprint(listOf(uno, due)),
-                        ),
-                    )
-                service.loadPendingRemoval()
+                    .save(prova)
+                container.m3uSourceService.loadPendingRemoval()
             }
 
             val viewModel = newViewModel()
