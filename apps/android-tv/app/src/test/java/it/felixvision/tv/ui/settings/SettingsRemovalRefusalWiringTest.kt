@@ -102,10 +102,14 @@ class SettingsRemovalRefusalWiringTest {
             // Rilettura della conferma: il server non risponde.
             server.enqueue(MockResponse().setResponseCode(500))
             viewModel.confirmRemoval(fingerprint)
-            // Le coroutine del ViewModel girano sul main dispatcher di Robolectric.
-            org.robolectric.shadows.ShadowLooper.idleMainLooper()
-            TimeUnit.MILLISECONDS.sleep(50)
-            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            // L'azione è sospesa (rete + scritture): si aspetta che lo stato
+            // cambi, invece di sperare in una pausa fissa. Le coroutine del
+            // ViewModel girano sul main dispatcher di Robolectric.
+            val scadenza = System.currentTimeMillis() + 10_000
+            while (viewModel.ui.value.removalNotice == null && System.currentTimeMillis() < scadenza) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                TimeUnit.MILLISECONDS.sleep(20)
+            }
 
             val state = viewModel.ui.value
             val refusal = state.removalRefusal
