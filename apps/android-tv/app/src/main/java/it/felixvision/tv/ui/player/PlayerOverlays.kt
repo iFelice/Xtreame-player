@@ -502,12 +502,15 @@ fun PlayerControlsBar(
                 modifier = Modifier.weight(1f),
             )
         }
-        PlayerVideoCommandGuide(
-            videoTransform = videoTransform,
-            playbackSpeed = state.playbackSpeed,
-            includeSpeed = true,
-            scale = scale,
-        )
+        // Film, serie e archivio mantengono i comandi, senza la legenda.
+        if (state.isReplay) {
+            PlayerVideoCommandGuide(
+                videoTransform = videoTransform,
+                playbackSpeed = state.playbackSpeed,
+                includeSpeed = true,
+                scale = scale,
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()

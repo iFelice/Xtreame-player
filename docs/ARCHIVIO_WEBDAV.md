@@ -56,8 +56,8 @@ campo.
   il numero di elementi.
 - **Più archivi**: si apre l'ultimo usato e il pulsante **Cambia archivio**
   (c'è solo con più di un archivio) permette di passare a un altro.
-- **Video**: si apre il player di sempre; Successivo e Precedente (anche i tasti
-  `MEDIA_NEXT`/`MEDIA_PREVIOUS`) scorrono i video **della stessa cartella**, a
+- **Video**: il player usa **LibVLC integrato**, senza installare VLC sulla TV.
+  Successivo e Precedente (`MEDIA_NEXT`/`MEDIA_PREVIOUS`) scorrono i video **della stessa cartella**, a
   fine video si passa al successivo e dopo l'ultimo si torna all'elenco. La
   ripresa riparte da dov'era (chiave stabile da archivio + percorso) e le voci
   dell'archivio **non** compaiono in Riprendi, Preferiti, Cerca e Novità.
@@ -69,15 +69,42 @@ campo.
 - **Foto illeggibili**: un avviso non bloccante e si passa oltre, senza bloccare
   la visione.
 
+## Riproduzione video
+
+Solo `PlaybackSource.Archive` usa LibVLC, per tutti i video della cartella,
+compresi MOV, MP4, AVI e MKV. Non è l'estensione a scegliere il motore: Live,
+Replay, Film, Serie, M3U e Guida restano su Media3. Le foto continuano ad
+aprirsi nel visualizzatore. La possibilità di leggere un singolo file dipende
+anche dai codec e dalla risposta del server.
+
+La barra e il telecomando sono condivisi con Film e Serie. La legenda dei
+tasti colorati non compare in queste tre sezioni, ma rosso/verde regolano
+ancora lo zoom e blu/giallo ruotano il video. Restano disponibili pausa,
+velocità, formato, volume e selezione delle tracce interne.
+
+Il client risolve gli `href` relativi rispetto alla cartella WebDAV, anche se
+l'indirizzo salvato non termina con `/`. `ArchiveVideoStream` legge in streaming
+senza scaricare prima tutto il file e senza il limite di dimensione delle foto.
+LibVLC riceve un descrittore privato in sola lettura, non l'URL o le credenziali.
+
+- Per i salti e la ripresa è preferibile che il server dichiari la dimensione
+  (`Content-Length` o `getcontentlength` WebDAV) e supporti `Range` con risposte
+  `206` e `Content-Range`. Questo serve anche per gli indici in fondo ai MOV/MP4.
+- Se il server ignora `Range` e restituisce `200`, il client salta i byte iniziali:
+  l'operazione può essere lenta su file grandi.
+- Senza dimensione nota o se Android non offre il descrittore virtuale si tenta
+  la lettura sequenziale. In questo caso i salti, la ripresa e i video che
+  richiedono accesso all'indice in fondo al file possono non funzionare.
+
 ## Credenziali e log
 
 Utente e password sono cifrati con lo **stesso meccanismo** delle credenziali
 Xtream (AES-GCM con chiave nel Keystore di Android, Base64 su disco) e non
 compaiono mai in chiaro su disco, nei log o nelle righe d'errore.
 
-L'intestazione `Authorization` viaggia **solo** verso l'host dell'archivio: un
-redirect verso un altro host non viene seguito e la richiesta si ferma, così le
-credenziali non possono finire su un server diverso da quello configurato.
+L'intestazione `Authorization` viaggia **solo** verso l'origine dell'archivio
+(stessi schema, host e porta). Un redirect verso un'altra origine viene
+rifiutato, anche durante un salto nel video.
 Negli indirizzi stampati nei log resta solo lo schema (`https://…`).
 
 ## Errori
@@ -85,7 +112,8 @@ Negli indirizzi stampati nei log resta solo lo schema (`https://…`).
 | Caso | Messaggio |
 | --- | --- |
 | 401 / 403 | Credenziali non valide |
-| 404 | Cartella non trovata |
+| 404 | Cartella non trovata / Video non trovato |
+| Errore del decoder | Impossibile riprodurre il contenuto |
 | Timeout | Il server non ha risposto in tempo |
 | Rete assente | Nessuna connessione di rete |
 | Indirizzo rifiutato | Indirizzo non consentito |
@@ -121,6 +149,12 @@ integrazione con Riprendi/Preferiti/Cerca, backup dell'archivio.
   relativi, cartelle e file, ordine naturale, estensioni ammesse, 401 e 404,
   `Range` sul `GET`, redirect verso un altro host rifiutato, metodi di scrittura
   non rappresentabili.
+- `data/archive/ArchiveVideoStreamTest`: GET autenticati, letture contigue,
+  salti avanti e indietro, file oltre 4 GiB, risposte parziali, redirect,
+  errori, cancellazione e chiusura.
+- `ui/player/PlayerArchiveRoutingTest`: scelta di LibVLC, coda, stop e riapertura
+  senza far partire il decoder nativo; nessun ripiego su Media3 se manca
+  la configurazione dell'archivio.
 - `data/archive/ArchiveAddressTest`: solo `https://`, `http://` solo su rete
   privata, normalizzazione, origine e porta.
 - `data/archive/EncryptedArchiveStoreTest`: blob cifrato senza password in
@@ -135,6 +169,7 @@ integrazione con Riprendi/Preferiti/Cerca, backup dell'archivio.
 - `ui/main/VisibleSectionsTest`: la voce del menu c'è solo con almeno un
   archivio abilitato.
 
-Nessun test parla con un server WebDAV vero: le risposte arrivano da
-`MockWebServer` e da archivi finti. Gli indirizzi usati sono solo
-`https://dav.esempio.test` e `http://192.168.1.50`.
+I test automatici usano `MockWebServer` e archivi finti. Per verificare la
+riproduzione nativa su TV, provare un file per formato, saltare verso la fine e
+poi indietro, uscire dopo almeno 30 secondi e verificare la ripresa. Controllare
+anche il passaggio al video successivo e il ritorno all'elenco dopo l'ultimo.

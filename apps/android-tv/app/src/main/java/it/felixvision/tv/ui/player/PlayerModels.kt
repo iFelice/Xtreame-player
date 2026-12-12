@@ -68,9 +68,8 @@ sealed interface PlaybackSource {
      *
      * Le credenziali dell'archivio non stanno qui: la sessione del player porta
      * l'[it.felixvision.tv.data.archive.Archive] in [PlayerSession.archive] e il
-     * motore costruisce la sorgente dati con
-     * [it.felixvision.tv.data.archive.ArchiveHttpDataSource], che manda
-     * l'intestazione di autenticazione al solo host dell'archivio.
+     * client WebDAV manda l'autenticazione solo all'origine dell'archivio.
+     * LibVLC riceve un descrittore in sola lettura, senza URL o credenziali.
      *
      * @property archiveId identificativo stabile dell'archivio (chiave `arc_…`).
      * @property folderUrl cartella di provenienza: Successivo e Precedente
@@ -133,11 +132,12 @@ enum class TrackPanelType {
 /** Una traccia selezionabile dell'elenco Audio/Sottotitoli. */
 data class TrackOption(
     val label: String,
-    val group: TrackGroup,
+    /** Solo Media3; per LibVLC [trackIndex] è già l'identificativo della traccia. */
+    val group: TrackGroup?,
     val trackIndex: Int,
     val selected: Boolean,
 ) {
-    val id: String get() = "${group.id}:$trackIndex"
+    val id: String get() = "${group?.id ?: "vlc"}:$trackIndex"
 }
 
 data class ChannelBanner(

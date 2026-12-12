@@ -1,6 +1,7 @@
 package it.felixvision.tv.data.archive
 
 import java.net.URI
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Esito della validazione di un indirizzo di archivio.
@@ -119,13 +120,13 @@ object ArchiveAddresses {
     }.getOrNull()
 
     /** Origine `schema://host:porta` di [url]: è la chiave dell'autenticazione. */
-    fun originOf(url: String): String? = runCatching {
-        val uri = URI(url)
-        val scheme = uri.scheme?.lowercase() ?: return@runCatching null
-        val host = uri.host?.lowercase() ?: return@runCatching null
-        val port = if (uri.port > 0) uri.port else defaultPort(scheme)
-        "$scheme://$host:$port"
-    }.getOrNull()
+    fun originOf(url: String): String? {
+        // Usiamo lo stesso parser delle richieste. URI rifiuterebbe anche un
+        // indirizzo valido per OkHttp con parentesi quadre nel nome del video.
+        val parsed = url.toHttpUrlOrNull() ?: return null
+        val host = if (':' in parsed.host) "[${parsed.host}]" else parsed.host
+        return "${parsed.scheme}://$host:${parsed.port}"
+    }
 
     /** Vero quando [url] ha la stessa origine (schema, host e porta) di [origin]. */
     fun sameOrigin(url: String, origin: String): Boolean {
@@ -169,10 +170,5 @@ object ArchiveAddresses {
     internal fun isLocalName(host: String): Boolean {
         val cleaned = host.lowercase()
         return cleaned.endsWith(".local") || cleaned.endsWith(".lan") || cleaned.endsWith(".home")
-    }
-
-    private fun defaultPort(scheme: String): Int = when (scheme) {
-        SCHEME_HTTPS -> 443
-        else -> 80
     }
 }

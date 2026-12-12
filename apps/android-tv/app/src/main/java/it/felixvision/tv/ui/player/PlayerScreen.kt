@@ -78,11 +78,11 @@ private const val ZAPPING_TICK_MILLIS = 500L
 
 /**
  * Schermata player a tutto schermo, in una finestra Dialog sopra la scheda di
- * origine. PlayerView usa una TextureView per consentire zoom e rotazione
- * applicati dal Compose layer; i propri controlli restano disattivati e
+ * origine. Entrambe le superfici usano una TextureView per consentire zoom e
+ * rotazione applicati dal Compose layer; i controlli restano condivisi e
  * l'interfaccia è disegnata in Compose con [FvpColors] e [UiScale].
  *
- * Ciclo di vita: ExoPlayer viene rilasciato in onStop e alla chiusura, sempre
+ * Ciclo di vita: il player viene rilasciato in onStop e alla chiusura, sempre
  * salvando la posizione. Lo schermo resta acceso per tutta la riproduzione.
  */
 @Composable
@@ -523,8 +523,8 @@ fun PlayerScreen(
                         return@onPreviewKeyEvent false
                     }
                     // Tasti media del telecomando: Successivo/Precedente
-                    // scorrono le voci della categoria aperta (Lista M3U),
-                    // nell'ordine del file. Per gli altri contenuti non fanno
+                    // scorrono la categoria M3U o i video della cartella
+                    // dell'archivio. Per gli altri contenuti non fanno
                     // nulla e il tasto resta al sistema.
                     if (event.type == KeyEventType.KeyDown && !state.hasModalOverlay) {
                         when (event.key) {
@@ -786,10 +786,8 @@ fun PlayerScreen(
             }
 
             val currentPlayer = engine.exoPlayer
-            // Un solo AndroidView in questo punto della composizione, sempre lo
-            // stesso: cambiare ramo ricreerebbe la superficie del video. Il
-            // riquadro cambia solo per grandezza, con "16:9" e "4:3" che
-            // impongono il rapporto e con gli altri due modi che occupano tutto.
+            // Stesso riquadro e stesse trasformazioni per entrambi i motori.
+            // Cambiare formato non ricrea la superficie attiva.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -797,13 +795,26 @@ fun PlayerScreen(
                     .onSizeChanged { videoViewportSize = it },
                 contentAlignment = Alignment.Center,
             ) {
-                if (currentPlayer != null) {
-                    val aspectRatio = VideoFormatLayout.aspectRatioFor(state.videoFormat)
-                    val surfaceModifier = if (aspectRatio == null) {
-                        Modifier.fillMaxSize()
-                    } else {
-                        Modifier.aspectRatio(aspectRatio)
+                val aspectRatio = VideoFormatLayout.aspectRatioFor(state.videoFormat)
+                val bounds = if (aspectRatio == null) Modifier.fillMaxSize() else Modifier.aspectRatio(aspectRatio)
+                val surfaceModifier = bounds
+                    .onSizeChanged { videoContentSize = it }
+                    .graphicsLayer {
+                        val fitScale = videoTransform.rotationFitScale(
+                            contentWidth = videoContentSize.width.toFloat(),
+                            contentHeight = videoContentSize.height.toFloat(),
+                            viewportWidth = videoViewportSize.width.toFloat(),
+                            viewportHeight = videoViewportSize.height.toFloat(),
+                        )
+                        scaleX = videoTransform.zoom * fitScale
+                        scaleY = videoTransform.zoom * fitScale
+                        rotationZ = videoTransform.rotationDegrees.toFloat()
+                        translationX = videoTransform.translationX
+                        translationY = videoTransform.translationY
                     }
+                if (session.source is PlaybackSource.Archive) {
+                    engine.archivePlayer?.Video(format = state.videoFormat, modifier = surfaceModifier)
+                } else if (currentPlayer != null) {
                     AndroidView(
                         factory = { ctx ->
                             (LayoutInflater.from(ctx).inflate(R.layout.player_video_texture_view, null, false) as PlayerView).apply {
@@ -817,21 +828,7 @@ fun PlayerScreen(
                             view.resizeMode = VideoFormatLayout.resizeModeFor(state.videoFormat)
                         },
                         onRelease = { view -> view.player = null },
-                        modifier = surfaceModifier
-                            .onSizeChanged { videoContentSize = it }
-                            .graphicsLayer {
-                                val fitScale = videoTransform.rotationFitScale(
-                                    contentWidth = videoContentSize.width.toFloat(),
-                                    contentHeight = videoContentSize.height.toFloat(),
-                                    viewportWidth = videoViewportSize.width.toFloat(),
-                                    viewportHeight = videoViewportSize.height.toFloat(),
-                                )
-                                scaleX = videoTransform.zoom * fitScale
-                                scaleY = videoTransform.zoom * fitScale
-                                rotationZ = videoTransform.rotationDegrees.toFloat()
-                                translationX = videoTransform.translationX
-                                translationY = videoTransform.translationY
-                            },
+                        modifier = surfaceModifier,
                     )
                 }
             }

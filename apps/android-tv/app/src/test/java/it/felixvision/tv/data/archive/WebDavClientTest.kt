@@ -133,6 +133,23 @@ class WebDavClientTest {
     }
 
     @Test
+    fun `gli href dei video restano nella cartella anche senza barra finale o dopo un redirect`() = runTest {
+        val response = davResponse(
+            hrefs = listOf("/dav/film/", "Clip%201.mov", "https://altro.esempio.test/Video/"),
+            folder = "/dav/film/",
+        )
+        val folder = rootUrl() + "film"
+        server.enqueue(multiStatus(response))
+        server.enqueue(MockResponse().setResponseCode(301).setHeader("Location", "/dav/film/"))
+        server.enqueue(multiStatus(response))
+
+        for (url in listOf(folder, rootUrl())) {
+            val entries = (client.list(url, credentials) as DavResult.Success).entries
+            assertEquals("$folder/Clip%201.mov", entries.single().url)
+        }
+    }
+
+    @Test
     fun `ordine naturale cartelle prima e file con numeri`() = runTest {
         server.enqueue(
             multiStatus(

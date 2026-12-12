@@ -1,8 +1,8 @@
 package it.felixvision.tv.data.volume
 
 /**
- * Volume del player: solo il volume della nostra istanza di ExoPlayer, mai
- * quello del televisore.
+ * Volume del player: solo il volume della riproduzione in corso, mai quello
+ * del televisore.
  *
  * La scala va da 0 a 15 (predefinito 15) e il volume applicato segue una curva
  * percettiva: `volume = (livello / 15)^2`, così i primi passi sono più fini dei
@@ -29,7 +29,7 @@ object PlayerVolume {
     /** Riporta un livello nei limiti 0–15. */
     fun clampLevel(level: Int): Int = level.coerceIn(MIN_LEVEL, MAX_LEVEL)
 
-    /** Volume di ExoPlayer per un livello: curva percettiva `(livello/15)^2`. */
+    /** Volume normalizzato per un livello: curva percettiva `(livello/15)^2`. */
     fun volumeForLevel(level: Int): Float {
         val normalized = clampLevel(level).toFloat() / MAX_LEVEL.toFloat()
         return normalized * normalized
