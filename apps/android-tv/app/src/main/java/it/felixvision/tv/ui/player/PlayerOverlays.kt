@@ -433,6 +433,29 @@ fun PlayerChannelListOverlay(
     }
 }
 
+/** Striscia dei comandi video: segue la barra e quindi il suo timeout di 5 secondi. */
+@Composable
+fun PlayerVideoCommandGuide(
+    videoTransform: PlayerVideoTransform,
+    playbackSpeed: Float,
+    includeSpeed: Boolean,
+    scale: UiScale,
+    modifier: Modifier = Modifier,
+) {
+    val speedHint = if (includeSpeed) " · Velocità (pulsante): ${PlaybackSpeed.label(playbackSpeed)}" else ""
+    val resetHint = if (includeSpeed && videoTransform.isTransformed) " · Ripristina: pulsante" else ""
+    Text(
+        text = "Rosso/verde: zoom +/− ${videoTransform.zoomLabel} · " +
+            "Blu/giallo: ruota ±90° (${videoTransform.rotationDegrees}°)\n" +
+            "Frecce: sposta se zoomato$speedHint$resetHint",
+        color = FvpColors.TextSecondary,
+        fontSize = scale.sp(12f),
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.testTag("player_command_guide"),
+    )
+}
+
 /** Barra film/episodi: titolo, tempi, avanzamento e pulsanti tracce. */
 @Composable
 fun PlayerControlsBar(
@@ -451,6 +474,9 @@ fun PlayerControlsBar(
     ffmpegActive: Boolean = false,
     /** Vero quando il focus è sul pulsante del volume (vedi `PlayerVolumeKeys`). */
     onVolumeFocusChanged: (Boolean) -> Unit = {},
+    videoTransform: PlayerVideoTransform = PlayerVideoTransform(),
+    onPlaybackSpeed: () -> Unit = {},
+    onResetVideoTransform: () -> Unit = {},
 ) {
     var progressFocused by remember { mutableStateOf(false) }
     Column(
@@ -476,6 +502,12 @@ fun PlayerControlsBar(
                 modifier = Modifier.weight(1f),
             )
         }
+        PlayerVideoCommandGuide(
+            videoTransform = videoTransform,
+            playbackSpeed = state.playbackSpeed,
+            includeSpeed = true,
+            scale = scale,
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -597,6 +629,20 @@ fun PlayerControlsBar(
                 scale = scale,
                 modifier = Modifier.testTag("player_format_button"),
             )
+            FvpCompactButton(
+                text = "Velocità ${PlaybackSpeed.label(state.playbackSpeed)}",
+                onClick = onPlaybackSpeed,
+                scale = scale,
+                modifier = Modifier.testTag("player_speed_button"),
+            )
+            if (videoTransform.isTransformed) {
+                FvpCompactButton(
+                    text = "Ripristina",
+                    onClick = onResetVideoTransform,
+                    scale = scale,
+                    modifier = Modifier.testTag("player_video_transform_reset"),
+                )
+            }
             // Ora corrente in film e serie: angolo in basso a destra del
             // pannello, sulla riga dei pulsanti. Qui è separata dalla durata
             // (che sta sopra, sulla barra di avanzamento) invece di finirle

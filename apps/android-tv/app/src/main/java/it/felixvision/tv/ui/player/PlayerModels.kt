@@ -197,6 +197,8 @@ data class PlayerUiState(
     val isReplay: Boolean = false,
     /** Formato dello schermo in vigore: nel Live è quello del canale in onda. */
     val videoFormat: VideoFormat = VideoFormat.FIT,
+    /** Velocità di riproduzione per VOD e replay; la diretta normale resta a 1×. */
+    val playbackSpeed: Float = 1f,
     /** Vero mentre è aperto il pannello del formato dello schermo. */
     val formatPanelVisible: Boolean = false,
     /**

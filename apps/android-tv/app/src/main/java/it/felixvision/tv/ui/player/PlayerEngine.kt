@@ -13,6 +13,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -668,6 +669,8 @@ class PlayerEngine(
             // più a metà visione (vedi PlayerNetworkConfig.loadControl).
             .setLoadControl(PlayerNetworkConfig.loadControl())
             .build()
+        val initialPlaybackSpeed = if (isLiveSource && replayProgram == null) 1f else state.playbackSpeed
+        newPlayer.setPlaybackParameters(PlaybackParameters(initialPlaybackSpeed))
         newPlayer.addListener(playerListener)
         newPlayer.addAnalyticsListener(analyticsListener)
         // Live diretto: a fine stream si riparte dal bordo del live invece di
@@ -700,6 +703,7 @@ class PlayerEngine(
             isBuffering = true,
             currentTitle = replayProgram?.title ?: titleForCurrent(),
             isReplay = replayProgram != null,
+            playbackSpeed = initialPlaybackSpeed,
             durationMillis = if (replayProgram != null) replayDurationMillis else 0L,
             positionMillis = if (replayProgram != null) replayBaseMillis else 0L,
             currentChannelIndex = liveIndex,
@@ -1427,7 +1431,7 @@ class PlayerEngine(
         replayDurationMillis = 0L
         state = state.copy(isReplay = false, errorMessage = null, positionMillis = 0L,
             durationMillis = 0L, controlsVisible = false, isBuffering = true, isPlaying = false,
-            currentTitle = currentLiveChannel()?.name.orEmpty())
+            playbackSpeed = 1f, currentTitle = currentLiveChannel()?.name.orEmpty())
         resetLiveRecovery()
         destroyPlayer()
         buildPlayer(0L, autoPlay = true)
@@ -1589,6 +1593,14 @@ class PlayerEngine(
             player.play()
         }
         state = state.copy(controlsVisible = true)
+    }
+
+    /** Cicla le velocità per film/episodi/replay; la diretta resta a velocità normale. */
+    fun cyclePlaybackSpeed() {
+        if (isLiveSource && replayProgram == null) return
+        val speed = PlaybackSpeed.next(state.playbackSpeed)
+        exoPlayer?.setPlaybackParameters(PlaybackParameters(speed))
+        state = state.copy(playbackSpeed = speed, controlsVisible = true)
     }
 
     fun showControls() {
