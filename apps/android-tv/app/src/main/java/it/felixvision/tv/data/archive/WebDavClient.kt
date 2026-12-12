@@ -163,6 +163,35 @@ class WebDavClient(
     }
 
     /**
+     * Lettura per la griglia. Stessa verifica dell'origine del player, ma senza
+     * togliere il timeout, senza cache su disco e senza GET video a fine aperta.
+     */
+    internal fun openPreview(
+        archive: Archive,
+        entry: ArchiveEntry,
+        offset: Long = 0L,
+        onCall: (Call) -> Unit,
+    ): Response {
+        if (!archive.enabled || entry.isFolder || offset !in 0L..(Long.MAX_VALUE - PREVIEW_RANGE_BYTES)) {
+            throw ArchiveVideoException(ArchiveError.NOT_ALLOWED)
+        }
+        val request = requestBuilder(entry.url)
+            ?.header("Accept-Encoding", "identity")
+            ?.header("Cache-Control", "no-store")
+            ?.apply {
+                if (entry.kind == ArchiveKind.VIDEO) {
+                    header("Range", "bytes=$offset-${offset + PREVIEW_RANGE_BYTES - 1}")
+                }
+            }
+            ?.get()
+            ?.build() ?: throw ArchiveVideoException(ArchiveError.NOT_ALLOWED)
+        return when (val result = execute(request, archive.credentials, archive.url, onCall)) {
+            is RawResult.Success -> result.response
+            is RawResult.Failure -> throw ArchiveVideoException(result.error)
+        }
+    }
+
+    /**
      * Esegue la richiesta seguendo a mano i redirect. Restituisce la risposta
      * solo per 2xx; ogni altro codice diventa un [ArchiveError] con messaggio
      * già leggibile.
@@ -282,6 +311,8 @@ class WebDavClient(
 
         /** Redirect seguiti al massimo; oltre, la richiesta si ferma. */
         const val MAX_REDIRECTS = 3
+
+        internal const val PREVIEW_RANGE_BYTES = 256L * 1024L
 
         /** Dimensione massima di un file scaricato (una foto): 40 MB. */
         const val DEFAULT_MAX_BYTES = 40L * 1024L * 1024L

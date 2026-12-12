@@ -57,6 +57,14 @@ class PlayerReturnTest {
     }
 
     @Test
+    fun `archivio restituisce la voce vista alla cartella`() {
+        assertEquals(
+            PlayerReturnTarget.ARCHIVE,
+            playerReturnTarget(PlaybackSource.Archive("arc", "NAS", "/", emptyList())),
+        )
+    }
+
+    @Test
     fun `film non ha destinazione live`() {
         assertEquals(
             PlayerReturnTarget.NONE,

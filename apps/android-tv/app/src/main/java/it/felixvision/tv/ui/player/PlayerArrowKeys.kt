@@ -3,6 +3,9 @@ package it.felixvision.tv.ui.player
 /** Le due frecce verticali del telecomando. */
 enum class PlayerArrow { UP, DOWN }
 
+/** Destinazione delle frecce e di OK, dopo i pannelli modali e il volume. */
+internal enum class PlayerKeyTarget { PLAYBACK, PAN, CONTROLS }
+
 /** Cosa fa una freccia verticale quando il focus è sulla radice del player. */
 enum class PlayerArrowAction {
     /** Live: canale precedente (o successivo) nella lista corrente. */
@@ -35,6 +38,13 @@ enum class PlayerArrowAction {
  * regolano il livello e non passano da qui: vedi `PlayerVolumeKeys`.
  */
 object PlayerArrowKeys {
+
+    internal fun target(zoomed: Boolean, controlsVisible: Boolean, rootFocused: Boolean): PlayerKeyTarget = when {
+        !controlsVisible -> PlayerKeyTarget.PLAYBACK
+        !rootFocused -> PlayerKeyTarget.CONTROLS
+        zoomed -> PlayerKeyTarget.PAN
+        else -> PlayerKeyTarget.PLAYBACK
+    }
 
     fun action(arrow: PlayerArrow, liveSource: Boolean, replay: Boolean): PlayerArrowAction {
         val zapping = liveSource && !replay

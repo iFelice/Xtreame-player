@@ -5,7 +5,7 @@ package it.felixvision.tv.ui.player
 import androidx.annotation.OptIn
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
-import android.view.LayoutInflater
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -53,7 +53,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import it.felixvision.tv.AppContainer
-import it.felixvision.tv.R
 import it.felixvision.tv.data.channels.MyChannel
 import it.felixvision.tv.data.channels.MyChannelPlayback
 import it.felixvision.tv.data.channels.MyChannels
@@ -63,6 +62,8 @@ import it.felixvision.tv.data.playback.SeekAccumulator
 import it.felixvision.tv.data.playback.SeekFeedback
 import it.felixvision.tv.player.ZappingChannelStatus
 import it.felixvision.tv.player.ZappingController
+import it.felixvision.tv.ui.archive.ARCHIVE_BANNERS_MILLIS
+import it.felixvision.tv.ui.archive.ArchiveFileTitle
 import it.felixvision.tv.ui.catalog.MyChannelDialog
 import it.felixvision.tv.ui.components.ChannelNumberIndicator
 import it.felixvision.tv.ui.components.fvpLongPress
@@ -76,11 +77,16 @@ import kotlinx.coroutines.launch
 /** Ogni quanto il player fa avanzare il conto dello zapping automatico. */
 private const val ZAPPING_TICK_MILLIS = 500L
 
+/** SurfaceView predefinita di Media3, come nella miniatura della Guida TV. */
+internal fun media3PlayerView(context: Context) = PlayerView(context).apply {
+    useController = false
+    keepScreenOn = true
+}
+
 /**
  * Schermata player a tutto schermo, in una finestra Dialog sopra la scheda di
- * origine. Entrambe le superfici usano una TextureView per consentire zoom e
- * rotazione applicati dal Compose layer; i controlli restano condivisi e
- * l'interfaccia è disegnata in Compose con [FvpColors] e [UiScale].
+ * origine. Solo l'Archivio usa la superficie trasformabile di LibVLC.
+ * I controlli restano in Compose con [FvpColors] e [UiScale].
  *
  * Ciclo di vita: il player viene rilasciato in onStop e alla chiusura, sempre
  * salvando la posizione. Lo schermo resta acceso per tutta la riproduzione.
@@ -103,7 +109,9 @@ fun PlayerScreen(
         )
     }
     val state = engine.state
-    val videoToolsAvailable = playerVideoToolsAvailable(session.source, state.isReplay)
+    val videoToolsAvailable = playerVideoToolsAvailable(session.source)
+    val archivePlayer = engine.archivePlayer
+    val speedFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val audioFocus = remember { FocusRequester() }
     val progressFocus = remember { FocusRequester() }
@@ -121,7 +129,7 @@ fun PlayerScreen(
         }
     }
     var keyTick by remember { mutableStateOf(0) }
-    var videoTransform by remember(session.id, state.currentTitle, state.isReplay) {
+    var videoTransform by remember(session.id, state.currentTitle) {
         mutableStateOf(PlayerVideoTransform())
     }
     var videoViewportSize by remember(session.id) { mutableStateOf(IntSize.Zero) }
@@ -310,7 +318,15 @@ fun PlayerScreen(
         }
     }
 
-    // La barra si nasconde dopo 5 secondi senza tasti.
+    // Il conto parte al primo Playing, non durante il GET né alla creazione
+    // della vista. Non si rinnova a ogni aggiornamento della posizione.
+    LaunchedEffect(archivePlayer, state.archiveIntroVisible) {
+        if (!state.archiveIntroVisible) return@LaunchedEffect
+        delay(ARCHIVE_BANNERS_MILLIS)
+        engine.endArchiveIntro()
+    }
+
+    // La barra richiamata si nasconde dopo 5 secondi senza tasti.
     LaunchedEffect(state.controlsVisible, state.hasModalOverlay, keyTick) {
         if (!state.controlsVisible || state.hasModalOverlay) return@LaunchedEffect
         delay(5_000L)
@@ -330,7 +346,9 @@ fun PlayerScreen(
         }
         lastSeekAt = now
         val step = if (state.isReplay) { if (now - seekStartedAt >= 600L) 300 else 60 } else SeekAcceleration.secondsForHold(now - seekStartedAt)
-        engine.seekBySeconds(direction * step)
+        // Un seek ripetuto a video ingrandito non deve aprire la modalità
+        // spostamento sotto le dita: per quella si usa Giù.
+        engine.seekBySeconds(direction * step, showBar = !videoTransform.isZoomed)
         // Etichetta sul lato del tasto: le pressioni ravvicinate si sommano.
         seekFeedback = SeekAccumulator.next(seekFeedback, direction, step, now)
     }
@@ -371,6 +389,8 @@ fun PlayerScreen(
                 viewportHeight = viewportHeight,
             )
         }
+        engine.closeVolumePanel()
+        if (videoTransform.isZoomed) rootFocus.requestFocus()
         engine.showControls()
     }
 
@@ -396,7 +416,21 @@ fun PlayerScreen(
         }
     }
 
+    fun returnToSpeedButton() {
+        playerScope.launch {
+            withFrameNanos { }
+            if (engine.state.controlsVisible && !engine.state.hasModalOverlay) {
+                runCatching { speedFocus.requestFocus() }
+            }
+        }
+    }
+
     fun handleBack() {
+        if (state.speedPanel != null) {
+            engine.backFromSpeedPanel()
+            if (state.speedPanel == SpeedPanel.PRESETS) returnToSpeedButton()
+            return
+        }
         if (engine.cancelNumberInput()) {
             rootFocus.requestFocus()
             return
@@ -608,11 +642,20 @@ fun PlayerScreen(
                                 }
                             }
                             // Focus dentro la barra comandi: le frecce servono ai pulsanti.
-                            if (state.controlsVisible && !rootFocused) {
-                                return@onPreviewKeyEvent false
-                            }
-                            if (videoToolsAvailable && videoTransform.isZoomed) {
+                            val target = PlayerArrowKeys.target(
+                                zoomed = videoToolsAvailable && videoTransform.isZoomed,
+                                controlsVisible = state.controlsVisible,
+                                rootFocused = rootFocused,
+                            )
+                            if (target == PlayerKeyTarget.CONTROLS) return@onPreviewKeyEvent false
+                            if (target == PlayerKeyTarget.PAN) {
+                                // Solo con barra visibile e focus sul video: OK
+                                // passa alla timeline, da cui Giù porta ad Audio.
                                 when (event.key) {
+                                    Key.DirectionCenter, Key.Enter -> {
+                                        if (native.repeatCount == 0) progressFocus.requestFocus()
+                                        return@onPreviewKeyEvent true
+                                    }
                                     Key.DirectionUp -> {
                                         panVideo(0f, videoPanStepPx)
                                         return@onPreviewKeyEvent true
@@ -677,9 +720,11 @@ fun PlayerScreen(
                                             // aperta, il focus ci entra comunque.
                                             PlayerArrowAction.VOD_OPEN_CONTROLS -> {
                                                 engine.showControls()
-                                                playerScope.launch {
-                                                    withFrameNanos { }
-                                                    runCatching { progressFocus.requestFocus() }
+                                                if (!videoTransform.isZoomed) {
+                                                    playerScope.launch {
+                                                        withFrameNanos { }
+                                                        runCatching { progressFocus.requestFocus() }
+                                                    }
                                                 }
                                             }
                                             else -> Unit
@@ -735,6 +780,13 @@ fun PlayerScreen(
                 withFrameNanos { }
                 rootFocus.requestFocus()
             }
+            // Il cambio di file può rimuovere la barra o un popup col focus.
+            LaunchedEffect(archivePlayer) {
+                if (archivePlayer != null && !state.hasModalOverlay) {
+                    withFrameNanos { }
+                    rootFocus.requestFocus()
+                }
+            }
             LaunchedEffect(state.isReplay) {
                 if (state.isReplay) {
                     withFrameNanos { }
@@ -785,51 +837,54 @@ fun PlayerScreen(
                 runCatching { rootFocus.requestFocus() }
             }
 
-            val currentPlayer = engine.exoPlayer
-            // Stesso riquadro e stesse trasformazioni per entrambi i motori.
-            // Cambiare formato non ricrea la superficie attiva.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .onSizeChanged { videoViewportSize = it },
-                contentAlignment = Alignment.Center,
-            ) {
-                val aspectRatio = VideoFormatLayout.aspectRatioFor(state.videoFormat)
-                val bounds = if (aspectRatio == null) Modifier.fillMaxSize() else Modifier.aspectRatio(aspectRatio)
-                val surfaceModifier = bounds
-                    .onSizeChanged { videoContentSize = it }
-                    .graphicsLayer {
-                        val fitScale = videoTransform.rotationFitScale(
-                            contentWidth = videoContentSize.width.toFloat(),
-                            contentHeight = videoContentSize.height.toFloat(),
-                            viewportWidth = videoViewportSize.width.toFloat(),
-                            viewportHeight = videoViewportSize.height.toFloat(),
-                        )
-                        scaleX = videoTransform.zoom * fitScale
-                        scaleY = videoTransform.zoom * fitScale
-                        rotationZ = videoTransform.rotationDegrees.toFloat()
-                        translationX = videoTransform.translationX
-                        translationY = videoTransform.translationY
-                    }
-                if (session.source is PlaybackSource.Archive) {
-                    engine.archivePlayer?.Video(format = state.videoFormat, modifier = surfaceModifier)
-                } else if (currentPlayer != null) {
-                    AndroidView(
-                        factory = { ctx ->
-                            (LayoutInflater.from(ctx).inflate(R.layout.player_video_texture_view, null, false) as PlayerView).apply {
-                                // TextureView è trasformabile da Compose; i controlli restano in Compose.
-                                useController = false
-                                keepScreenOn = true
-                            }
-                        },
-                        update = { view ->
-                            view.player = currentPlayer
-                            view.resizeMode = VideoFormatLayout.resizeModeFor(state.videoFormat)
-                        },
-                        onRelease = { view -> view.player = null },
-                        modifier = surfaceModifier,
+            val aspectRatio = VideoFormatLayout.aspectRatioFor(state.videoFormat)
+            val bounds = if (aspectRatio == null) Modifier.fillMaxSize() else Modifier.aspectRatio(aspectRatio)
+            if (videoToolsAvailable) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .onSizeChanged { videoViewportSize = it },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    archivePlayer?.Video(
+                        format = state.videoFormat,
+                        modifier = bounds
+                            .onSizeChanged { videoContentSize = it }
+                            .graphicsLayer {
+                                val fitScale = videoTransform.rotationFitScale(
+                                    contentWidth = videoContentSize.width.toFloat(),
+                                    contentHeight = videoContentSize.height.toFloat(),
+                                    viewportWidth = videoViewportSize.width.toFloat(),
+                                    viewportHeight = videoViewportSize.height.toFloat(),
+                                )
+                                scaleX = videoTransform.zoom * fitScale
+                                scaleY = videoTransform.zoom * fitScale
+                                rotationZ = videoTransform.rotationDegrees.toFloat()
+                                translationX = videoTransform.translationX
+                                translationY = videoTransform.translationY
+                            },
                     )
+                }
+                if (state.archiveIntroVisible && !state.hasModalOverlay) {
+                    ArchiveFileTitle(state.currentTitle, scale, Modifier.align(Alignment.TopStart))
+                }
+            } else {
+                // Live (anche Replay), film e serie: un solo PlayerView senza
+                // layer di trasformazione. Il formato cambia solo le misure.
+                val currentPlayer = engine.exoPlayer
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (currentPlayer != null) {
+                        AndroidView(
+                            factory = ::media3PlayerView,
+                            update = { view ->
+                                view.player = currentPlayer
+                                view.resizeMode = VideoFormatLayout.resizeModeFor(state.videoFormat)
+                            },
+                            onRelease = { view -> view.player = null },
+                            modifier = bounds,
+                        )
+                    }
                 }
             }
 
@@ -864,7 +919,9 @@ fun PlayerScreen(
                 )
             }
 
-            if (state.controlsVisible && !state.hasModalOverlay && (session.source !is PlaybackSource.Live || state.isReplay)) {
+            if ((state.controlsVisible || state.archiveIntroVisible) && !state.hasModalOverlay &&
+                (session.source !is PlaybackSource.Live || state.isReplay)
+            ) {
                 PlayerControlsBar(
                     state = state,
                     scale = scale,
@@ -877,9 +934,11 @@ fun PlayerScreen(
                     onVolume = { engine.openVolumePanel() },
                     onVolumeFocusChanged = { volumeButtonFocused = it },
                     onFormat = { engine.openFormatPanel() },
-                    videoTransform = videoTransform,
-                    onPlaybackSpeed = engine::cyclePlaybackSpeed,
+                    videoTransform = videoTransform.takeIf { videoToolsAvailable },
+                    speedFocusRequester = speedFocus,
+                    onPlaybackSpeed = engine::openSpeedPanel,
                     onResetVideoTransform = {
+                        speedFocus.requestFocus()
                         videoTransform = videoTransform.reset()
                         engine.showControls()
                     },
@@ -1007,6 +1066,21 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = scale.dp(28f)),
+                )
+            }
+
+            state.speedPanel?.let { panel ->
+                PlayerSpeedPanel(
+                    panel = panel,
+                    current = state.speedTenths,
+                    scale = scale,
+                    onCustomize = engine::customizeSpeed,
+                    onPreview = engine::previewSpeed,
+                    onConfirm = { speed ->
+                        engine.confirmSpeed(speed)
+                        returnToSpeedButton()
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }
 

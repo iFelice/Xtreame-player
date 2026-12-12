@@ -11,6 +11,26 @@ import org.junit.Test
 class PlayerArrowKeysTest {
 
     @Test
+    fun `zoom video con barra chiusa seek volume e comandi, con barra aperta pan fino a OK`() {
+        assertEquals(
+            PlayerKeyTarget.PLAYBACK,
+            PlayerArrowKeys.target(zoomed = true, controlsVisible = false, rootFocused = true),
+        )
+        assertEquals(
+            PlayerKeyTarget.PAN,
+            PlayerArrowKeys.target(zoomed = true, controlsVisible = true, rootFocused = true),
+        )
+        assertEquals(
+            PlayerKeyTarget.CONTROLS,
+            PlayerArrowKeys.target(zoomed = true, controlsVisible = true, rootFocused = false),
+        )
+        assertEquals(
+            PlayerKeyTarget.PLAYBACK,
+            PlayerArrowKeys.target(zoomed = false, controlsVisible = true, rootFocused = true),
+        )
+    }
+
+    @Test
     fun `film ed episodi - Su apre il volume e Giu la barra comandi`() {
         assertEquals(
             PlayerArrowAction.VOD_OPEN_VOLUME_PANEL,

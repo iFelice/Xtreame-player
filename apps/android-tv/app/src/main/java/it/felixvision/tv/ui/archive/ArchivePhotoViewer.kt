@@ -12,11 +12,9 @@ import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +47,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.tv.material3.Text
 import it.felixvision.tv.data.archive.ArchiveCredentials
@@ -67,7 +64,6 @@ const val ARCHIVE_VIEWER_MESSAGE_TAG = "archive_photo_message"
 const val ARCHIVE_VIEWER_IMAGE_TAG = "archive_photo_image"
 const val ARCHIVE_VIEWER_SLIDESHOW_TAG = "archive_photo_slideshow"
 const val ARCHIVE_VIEWER_INTERVAL_TAG = "archive_photo_interval"
-const val ARCHIVE_VIEWER_TRANSFORM_TAG = "archive_photo_transform"
 
 /** Asset caricata e URL della foto a cui appartiene. */
 private data class LoadedArchivePhoto(val url: String, val asset: ArchivePhotoAsset)
@@ -105,7 +101,7 @@ const val ARCHIVE_PHOTO_ERROR_MILLIS = 1_200L
  *
  * Tasti:
  * - **destra / sinistra**: cambiano foto; con zoom attivo spostano l'immagine;
- * - **su / giù**: cambiano l'intervallo; con zoom attivo spostano l'immagine;
+ * - **su / giù**: mostrano i comandi, poi cambiano l'intervallo; con zoom attivo spostano l'immagine;
  * - **OK**: avvia o ferma la presentazione, oppure ripristina l'immagine
  *   trasformata; a fine cartella la presentazione si ferma;
  * - **rosso / verde** (o **+ / −**): zoom avanti e indietro;
@@ -133,12 +129,19 @@ fun ArchivePhotoViewer(
         mutableIntStateOf(startIndex.coerceIn(0, (photos.size - 1).coerceAtLeast(0)))
     }
     // La presentazione parte sempre ferma; l'intervallo è quello salvato.
-    var slideshow by remember(slideshowSeconds) {
+    var slideshow by remember(photos) {
         mutableStateOf(SlideshowState(running = false, intervalSeconds = slideshowSeconds))
     }
     var loadedPhoto by remember { mutableStateOf<LoadedArchivePhoto?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    var reloadTick by remember { mutableIntStateOf(0) }
+    var lastViewed by remember(photos) { mutableStateOf<ArchiveEntry?>(null) }
+    // Il timer non dipende da indice, presentazione o caricamento delle foto.
+    var bannersVisible by remember { mutableStateOf(true) }
+    var bannerTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(bannerTick) {
+        delay(ARCHIVE_BANNERS_MILLIS)
+        bannersVisible = false
+    }
 
     val current = photos.getOrNull(index)
     val activeAsset = loadedPhoto?.takeIf { it.url == current?.url }?.asset
@@ -166,6 +169,7 @@ fun ArchivePhotoViewer(
         val updated = rotated.panBy(pan, limits)
         if (updated != previous) {
             imageTransform = updated
+            if (updated.isZoomed) bannersVisible = false
             slideshow = slideshow.stopped()
         }
     }
@@ -200,14 +204,16 @@ fun ArchivePhotoViewer(
     fun leave() {
         slideshow = if (slideshow.running) slideshow.stopped() else slideshow
         latestOnBack(index)
-        current?.let { latestOnFocusReturn(it) }
+        // Se il nuovo GET è ancora in corso o la foto è guasta, torna
+        // all'ultima immagine decodificata, non a quella richiesta.
+        (lastViewed ?: photos.getOrNull(startIndex))?.let(latestOnFocusReturn)
     }
 
     // Caricamento della foto corrente, con il precaricamento delle vicine.
     // L'asset è associato al suo URL: quando cambia l'indice non si disegna
     // quello precedente sotto il nome della foto nuova, né si applica un
     // risultato arrivato da una richiesta ormai superata.
-    LaunchedEffect(current?.url, reloadTick) {
+    LaunchedEffect(current?.url) {
         val entry = current ?: return@LaunchedEffect
         val loaded = loader.loadAsset(entry, credentials)
         if (latestCurrentUrl != entry.url) return@LaunchedEffect
@@ -227,6 +233,7 @@ fun ArchivePhotoViewer(
             }
             return@LaunchedEffect
         }
+        lastViewed = entry
         message = null
         val neighbours = listOfNotNull(
             photos.getOrNull(index + 1),
@@ -246,8 +253,13 @@ fun ArchivePhotoViewer(
         }
     }
 
-    /** Su/Giù sull'intervallo: la scelta si salva e vale dal passo successivo. */
-    fun changeInterval(step: Int) {
+    /** La prima pressione a comandi nascosti non cambia il tempo salvato. */
+    fun showOrChangeInterval(step: Int) {
+        bannerTick++
+        if (!bannersVisible) {
+            bannersVisible = true
+            return
+        }
         val position = SlideshowState.CHOICES.indexOf(slideshow.intervalSeconds)
             .let { if (it < 0) SlideshowState.CHOICES.indexOf(SlideshowState.DEFAULT_INTERVAL_SECONDS) else it }
         val next = (position + step).coerceIn(0, SlideshowState.CHOICES.lastIndex)
@@ -320,20 +332,21 @@ fun ArchivePhotoViewer(
                     Key.DirectionUp -> {
                         if (imageTransform.isZoomed) {
                             updateTransform(pan = Offset(0f, panStepPx))
-                        } else {
-                            changeInterval(1)
+                        } else if (native.repeatCount == 0) {
+                            showOrChangeInterval(1)
                         }
                         true
                     }
                     Key.DirectionDown -> {
                         if (imageTransform.isZoomed) {
                             updateTransform(pan = Offset(0f, -panStepPx))
-                        } else {
-                            changeInterval(-1)
+                        } else if (native.repeatCount == 0) {
+                            showOrChangeInterval(-1)
                         }
                         true
                     }
                     Key.DirectionCenter, Key.Enter -> {
+                        if (native.repeatCount != 0) return@onPreviewKeyEvent true
                         if (imageTransform.isTransformed) {
                             imageTransform = imageTransform.reset()
                             slideshow = slideshow.stopped()
@@ -384,66 +397,45 @@ fun ArchivePhotoViewer(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(scale.dp(24f))
-                .fvpGlassPanel(scale, 10f)
-                .padding(horizontal = scale.dp(14f), vertical = scale.dp(8f)),
-            verticalArrangement = Arrangement.spacedBy(scale.dp(2f)),
-        ) {
-            Text(
-                text = current?.name.orEmpty(),
-                color = FvpColors.TextPrimary,
-                fontSize = scale.sp(16f),
-                fontWeight = FontWeight.SemiBold,
+        if (bannersVisible && !imageTransform.isZoomed) {
+            ArchiveFileTitle(
+                name = current?.name.orEmpty(),
+                position = ArchivePath.positionLabel(index, photos.size),
+                scale = scale,
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+            Row(
                 modifier = Modifier
-                    .widthIn(max = scale.dp(560f))
-                    .testTag(ARCHIVE_VIEWER_NAME_TAG),
-            )
-            Text(
-                text = ArchivePath.positionLabel(index, photos.size),
-                color = FvpColors.TextSecondary,
-                fontSize = scale.sp(13f),
-                modifier = Modifier.testTag(ARCHIVE_VIEWER_POSITION_TAG),
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = scale.dp(20f))
-                .fvpGlassPanel(scale, 10f)
-                .padding(horizontal = scale.dp(14f), vertical = scale.dp(8f)),
-            horizontalArrangement = Arrangement.spacedBy(scale.dp(12f)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = slideshowLabel(slideshow),
-                color = FvpColors.TextSecondary,
-                fontSize = scale.sp(13f),
-                modifier = Modifier.testTag(ARCHIVE_VIEWER_SLIDESHOW_TAG),
-            )
-            Text(
-                text = intervalLabel(slideshow.intervalSeconds),
-                color = FvpColors.TextPrimary,
-                fontSize = scale.sp(13f),
-                modifier = Modifier.testTag(ARCHIVE_VIEWER_INTERVAL_TAG),
-            )
-            Text(
-                text = archivePhotoTransformLabel(imageTransform),
-                color = FvpColors.TextPrimary,
-                fontSize = scale.sp(13f),
-                modifier = Modifier.testTag(ARCHIVE_VIEWER_TRANSFORM_TAG),
-            )
-            Text(
-                text = "Frecce ${if (imageTransform.isZoomed) "spostano" else "navigano"} · " +
-                    "Zoom +/- rosso/verde · Ruota Q/R giallo/blu · OK ${
-                        if (imageTransform.isTransformed) "ripristina" else "presentazione"
-                    }",
-                color = FvpColors.TextSecondary,
-                fontSize = scale.sp(12f),
-            )
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = scale.dp(20f))
+                    .fvpGlassPanel(scale, 10f)
+                    .padding(horizontal = scale.dp(14f), vertical = scale.dp(8f)),
+                horizontalArrangement = Arrangement.spacedBy(scale.dp(16f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = slideshowLabel(slideshow),
+                    color = FvpColors.TextSecondary,
+                    fontSize = scale.sp(13f),
+                    modifier = Modifier.testTag(ARCHIVE_VIEWER_SLIDESHOW_TAG),
+                )
+                Text(
+                    text = intervalLabel(slideshow.intervalSeconds),
+                    color = FvpColors.TextPrimary,
+                    fontSize = scale.sp(13f),
+                    modifier = Modifier.testTag(ARCHIVE_VIEWER_INTERVAL_TAG),
+                )
+                ArchiveTransformLegend(scale)
+                Text(
+                    text = when {
+                        imageTransform.isTransformed -> "OK · Ripristina"
+                        slideshow.running -> "OK · Ferma"
+                        else -> "OK · Avvia"
+                    },
+                    color = FvpColors.TextPrimary,
+                    fontSize = scale.sp(13f),
+                )
+            }
         }
 
         message?.let { text ->

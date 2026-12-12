@@ -183,6 +183,41 @@ class ArchiveVideoStreamTest {
     }
 
     @Test
+    fun `anteprima con Range limitato credenziali del NAS e offset nel buffer del decoder`() {
+        server.enqueue(partial("0-3/10", "0123"))
+        server.enqueue(partial("8-9/10", "89"))
+        ArchiveVideoStream(client, archive, video(), preview = true).use { input ->
+            assertEquals(10L, input.open())
+            val bytes = "____".toByteArray()
+            assertEquals(2, input.readAt(0L, 2, bytes, targetOffset = 1))
+            assertEquals("_01_", String(bytes))
+            assertEquals("89", input.read(8L, 2))
+        }
+        for (offset in listOf(0L, 8L)) {
+            val request = server.takeRequest()
+            assertEquals("bytes=$offset-${offset + 262143}", request.getHeader("Range"))
+            assertEquals("no-store", request.getHeader("Cache-Control"))
+            assertEquals(archive.credentials.basicHeader(), request.getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun `anteprima senza Range non scorre il file e un href esterno non riceve credenziali`() {
+        server.enqueue(MockResponse().setBody("012345"))
+        server.enqueue(MockResponse().setBody("012345"))
+        ArchiveVideoStream(client, archive, video(), preview = true).use { input ->
+            input.open()
+            assertEquals("0", input.read(0L, 1))
+            val error = runCatching { input.read(4L, 1) }.exceptionOrNull()
+            assertEquals(ArchiveError.INVALID_RESPONSE, (error as ArchiveVideoException).error)
+        }
+        val foreign = video().copy(kind = ArchiveKind.PHOTO, url = "https://altro.esempio.test/foto.jpg")
+        val rejected = runCatching { client.openPreview(archive, foreign) {} }.exceptionOrNull()
+        assertEquals(ArchiveError.NOT_ALLOWED, (rejected as ArchiveVideoException).error)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun `nessun GET per archivi spenti o voci non video`() {
         val disabled = ArchiveVideoStream(client, archive.copy(enabled = false), video())
         val photo = stream(video().copy(kind = ArchiveKind.PHOTO))

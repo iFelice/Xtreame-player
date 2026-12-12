@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Trasformazione locale della foto nel visualizzatore dell'Archivio. */
@@ -82,11 +81,4 @@ data class ArchivePhotoTransform(
         private const val FULL_TURN = 360f
         private const val EPSILON = 0.001f
     }
-}
-
-/** Testo breve da mostrare nel visualizzatore, ad esempio "Zoom 150% · 90°". */
-fun archivePhotoTransformLabel(transform: ArchivePhotoTransform): String {
-    val zoomPercent = (transform.zoom * 100f).roundToInt()
-    val rotation = ((transform.rotationDegrees.roundToInt() % 360) + 360) % 360
-    return "Zoom $zoomPercent% · $rotation°"
 }

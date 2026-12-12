@@ -190,19 +190,77 @@ class ArchivePhotoViewerTest {
 
         rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.Plus) }
         rule.waitForIdle()
-        rule.onNodeWithTag(ARCHIVE_VIEWER_TRANSFORM_TAG).assertTextEquals("Zoom 125% · 0°")
+        rule.onNodeWithTag(ARCHIVE_VIEWER_NAME_TAG).assertDoesNotExist()
+        rule.onNodeWithTag(ARCHIVE_LEGEND_TAG).assertDoesNotExist()
         rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.R) }
         rule.waitForIdle()
-        rule.onNodeWithTag(ARCHIVE_VIEWER_TRANSFORM_TAG).assertTextEquals("Zoom 125% · 90°")
+        val viewer = rule.onNodeWithTag(ARCHIVE_VIEWER_TAG)
+        viewer.performKeyInput { pressKey(Key.DirectionRight) }
+        viewer.performKeyInput { pressKey(Key.DirectionUp) }
+        rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertDoesNotExist()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_INTERVAL_TAG).assertDoesNotExist()
 
-        // Con zoom attivo, la freccia sposta la foto invece di passare alla prossima.
-        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.DirectionRight) }
-        rule.waitForIdle()
+        // OK ripristina ma non riapre i banner. Su li richiama sulla stessa foto.
+        viewer.performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.onNodeWithTag(ARCHIVE_VIEWER_NAME_TAG).assertDoesNotExist()
+        viewer.performKeyInput { pressKey(Key.DirectionUp) }
         rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertTextEquals("1/3")
+        rule.onNodeWithTag(ARCHIVE_VIEWER_INTERVAL_TAG).assertTextEquals("Ogni 5 s")
+        rule.onNodeWithTag(ARCHIVE_LEGEND_TAG).assertIsDisplayed()
+    }
 
-        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.DirectionCenter) }
-        rule.waitForIdle()
-        rule.onNodeWithTag(ARCHIVE_VIEWER_TRANSFORM_TAG).assertTextEquals("Zoom 100% · 0°")
+    @Test
+    fun `tre secondi per entrambi i banner poi solo Su o Giu anche in presentazione`() {
+        val imageLoader = loader(FakeDav(ArchiveFileResult.Success(pngBytes())))
+        val intervals = mutableListOf<Int>()
+        var viewed: ArchiveEntry? = null
+        rule.setContent {
+            FvpTheme {
+                ArchivePhotoViewer(
+                    photos = photos,
+                    startIndex = 0,
+                    credentials = ArchiveCredentials.EMPTY,
+                    loader = imageLoader,
+                    slideshowSeconds = 3,
+                    scale = scale,
+                    onSlideshowSecondsChange = { intervals += it },
+                    onFocusReturn = { viewed = it },
+                )
+            }
+        }
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithTag(ARCHIVE_VIEWER_IMAGE_TAG).fetchSemanticsNodes().isNotEmpty()
+        }
+        val viewer = rule.onNodeWithTag(ARCHIVE_VIEWER_TAG)
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(3_100L)
+        rule.onNodeWithTag(ARCHIVE_VIEWER_NAME_TAG).assertDoesNotExist()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_INTERVAL_TAG).assertDoesNotExist()
+        viewer.performKeyInput { pressKey(Key.DirectionRight) }
+        rule.mainClock.advanceTimeBy(100L)
+        rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertDoesNotExist()
+        viewer.performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.mainClock.advanceTimeBy(100L)
+        rule.onNodeWithTag(ARCHIVE_VIEWER_SLIDESHOW_TAG).assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(3_100L)
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithTag(ARCHIVE_VIEWER_IMAGE_TAG).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertDoesNotExist()
+        rule.onNodeWithTag(ARCHIVE_LEGEND_TAG).assertDoesNotExist()
+        viewer.performKeyInput { pressKey(Key.DirectionUp) }
+        rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertTextEquals("3/3")
+        rule.onNodeWithTag(ARCHIVE_VIEWER_INTERVAL_TAG).assertTextEquals("Ogni 3 s")
+        assertEquals(emptyList<Int>(), intervals)
+        viewer.performKeyInput { pressKey(Key.DirectionUp) }
+        rule.onNodeWithTag(ARCHIVE_VIEWER_INTERVAL_TAG).assertTextEquals("Ogni 5 s")
+        assertEquals(listOf(5), intervals)
+        rule.mainClock.advanceTimeBy(3_100L)
+        rule.onNodeWithTag(ARCHIVE_LEGEND_TAG).assertDoesNotExist()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_NAME_TAG).assertDoesNotExist()
+        viewer.performKeyInput { pressKey(Key.Back) }
+        rule.runOnIdle { assertEquals(photos.last(), viewed) }
     }
 
     @Test

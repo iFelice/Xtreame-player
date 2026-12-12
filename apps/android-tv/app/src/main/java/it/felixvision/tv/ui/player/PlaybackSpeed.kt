@@ -1,16 +1,20 @@
 package it.felixvision.tv.ui.player
 
-/** Velocità disponibili nel VOD e nel replay; la diretta resta sempre a 1×. */
+/** Solo Archivio: valori interi in decimi; la conversione in Float avviene al confine con VLC. */
 object PlaybackSpeed {
-    val choices: List<Float> = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+    const val NORMAL = 10
+    const val PREVIEW_DELAY_MILLIS = 1_500L
+    val presets = listOf(3, 5, 7, NORMAL, 15, 20)
 
-    fun next(current: Float): Float {
-        val index = choices.indexOfFirst { kotlin.math.abs(it - current) < 0.001f }
-        return choices[((index.coerceAtLeast(0) + 1) % choices.size)]
-    }
+    fun clamp(tenths: Int): Int = tenths.coerceIn(1, 30)
 
-    fun label(speed: Float): String {
-        val value = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()
-        return "${value.replace('.', ',')}×"
+    fun rate(tenths: Int): Float = clamp(tenths) / 10f
+
+    fun label(tenths: Int): String {
+        val value = clamp(tenths)
+        val fraction = if (value % 10 == 0) "" else ",${value % 10}"
+        return "${value / 10}$fraction×"
     }
 }
+
+enum class SpeedPanel { PRESETS, CUSTOM }

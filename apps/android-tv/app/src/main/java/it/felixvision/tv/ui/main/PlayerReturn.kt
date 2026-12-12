@@ -4,7 +4,7 @@ import it.felixvision.tv.data.playback.ChannelNumbering
 import it.felixvision.tv.ui.player.PlaybackSource
 
 /** Sezione da ripristinare quando si chiude il player. */
-enum class PlayerReturnTarget { GUIDE, LIVE, MY_CHANNELS, NONE }
+enum class PlayerReturnTarget { GUIDE, LIVE, MY_CHANNELS, ARCHIVE, NONE }
 
 /** Determina la destinazione di ritorno in base alla sorgente della sessione. */
 fun playerReturnTarget(source: PlaybackSource): PlayerReturnTarget = when (source) {
@@ -13,5 +13,6 @@ fun playerReturnTarget(source: PlaybackSource): PlayerReturnTarget = when (sourc
         source.returnToGuide -> PlayerReturnTarget.GUIDE
         else -> PlayerReturnTarget.LIVE
     }
-    is PlaybackSource.Movie, is PlaybackSource.Series, is PlaybackSource.Archive -> PlayerReturnTarget.NONE
+    is PlaybackSource.Archive -> PlayerReturnTarget.ARCHIVE
+    is PlaybackSource.Movie, is PlaybackSource.Series -> PlayerReturnTarget.NONE
 }

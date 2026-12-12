@@ -1,10 +1,16 @@
 package it.felixvision.tv.ui.archive
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,6 +31,7 @@ import it.felixvision.tv.data.archive.DavResult
 import it.felixvision.tv.ui.components.UiScale
 import it.felixvision.tv.ui.theme.FvpTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -299,6 +306,94 @@ class ArchiveBrowserTest {
         assertEquals(root, playedFolder)
         assertEquals(listOf("clip 1.mp4"), playedNames)
         assertEquals(0, playedIndex)
+    }
+
+    @Test
+    fun `la lista non scarica anteprime e la griglia ne mostra cinque per riga senza perdere la selezione`() {
+        val entries = listOf(folder("$root/Foto/", "Foto")) + (1..80).map {
+            video("$root/$it.mp4", "$it.mp4")
+        }
+        val dav = FakeDav(mapOf(root to entries))
+        val requested = mutableListOf<ArchiveEntry>()
+        val views = mutableListOf<Boolean>()
+        val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        rule.setContent {
+            FvpTheme {
+                ArchiveBrowser(
+                    archive = archive(),
+                    credentials = credentials,
+                    archives = listOf(archive()),
+                    dav = dav,
+                    slideshowSeconds = 5,
+                    scale = scale,
+                    onGridViewChange = { views.add(it) },
+                    loadThumbnail = { requested.add(it); bitmap },
+                )
+            }
+        }
+        rule.onNodeWithTag(ARCHIVE_LIST_BUTTON_TAG).assertIsSelected()
+        rule.mainClock.advanceTimeBy(200L)
+        assertTrue(requested.isEmpty())
+        val selected = rule.onNodeWithTag(archiveRowTag("2.mp4"))
+        selected.requestFocus()
+        selected.performKeyInput { pressKey(Key.DirectionRight) }
+        rule.onNodeWithTag(ARCHIVE_LIST_BUTTON_TAG).assertIsFocused()
+        rule.onNodeWithTag(ARCHIVE_GRID_BUTTON_TAG).performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithTag(ARCHIVE_GRID_BUTTON_TAG).assertIsSelected()
+        selected.assertIsFocused()
+        rule.mainClock.advanceTimeBy(200L)
+        rule.waitForIdle()
+        assertTrue(requested.isNotEmpty() && requested.size < entries.size - 1)
+        assertTrue(requested.none { it.isFolder })
+        fun top(index: Int) = rule.onNodeWithTag(archiveRowTag(entries[index].name))
+            .fetchSemanticsNode().boundsInRoot.top
+        assertEquals(top(0), top(4), 1f)
+        assertTrue(top(5) > top(4))
+        rule.onNodeWithTag(ARCHIVE_LIST_BUTTON_TAG).performSemanticsAction(SemanticsActions.OnClick)
+        selected.assertIsFocused()
+        assertEquals(listOf(true, false), views)
+        assertEquals(listOf(root), dav.listings)
+    }
+
+    @Test
+    fun `il ritorno del video cerca per URL anche fuori vista nella cartella mista in entrambe le viste`() {
+        val entries = listOf(folder("$root/Foto/", "Foto")) + (1..100).map { index ->
+            if (index % 2 == 0) video("$root/$index.mp4", "$index.mp4")
+            else ArchiveEntry("$index.jpg", "$root/$index.jpg", ArchiveKind.PHOTO)
+        }
+        val dav = FakeDav(mapOf(root to entries))
+        var tick by mutableIntStateOf(0)
+        var returned by mutableStateOf<ArchiveEntry?>(null)
+        rule.setContent {
+            FvpTheme {
+                ArchiveBrowser(
+                    archive = archive(),
+                    credentials = credentials,
+                    archives = listOf(archive()),
+                    dav = dav,
+                    slideshowSeconds = 5,
+                    scale = scale,
+                    initialGridView = true,
+                    refocusTick = tick,
+                    returnedVideo = returned,
+                )
+            }
+        }
+        rule.onNodeWithTag(ARCHIVE_GRID_TAG).assertIsDisplayed()
+        rule.runOnIdle {
+            returned = ArchiveListing.videos(entries).last()
+            tick++
+        }
+        val last = rule.onNodeWithTag(archiveRowTag("100.mp4"))
+        last.assertIsDisplayed().assertIsFocused()
+        rule.onNodeWithTag(ARCHIVE_LIST_BUTTON_TAG).performSemanticsAction(SemanticsActions.OnClick)
+        last.assertIsDisplayed().assertIsFocused()
+        rule.runOnIdle {
+            returned = ArchiveListing.videos(entries).first()
+            tick++
+        }
+        rule.onNodeWithTag(archiveRowTag("2.mp4")).assertIsDisplayed().assertIsFocused()
+        assertEquals(listOf(root), dav.listings)
     }
 
     @Test

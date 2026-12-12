@@ -80,6 +80,7 @@ import it.felixvision.tv.data.playback.PlaybackFormatting
 import it.felixvision.tv.data.playback.SeekFeedback
 import it.felixvision.tv.data.playback.VideoFormat
 import it.felixvision.tv.data.volume.PlayerVolume
+import it.felixvision.tv.ui.archive.ArchiveTransformLegend
 import it.felixvision.tv.ui.components.ChannelLogoImage
 import it.felixvision.tv.ui.components.ChannelScheduleInfo
 import it.felixvision.tv.ui.components.MinuteClockText
@@ -433,29 +434,6 @@ fun PlayerChannelListOverlay(
     }
 }
 
-/** Striscia dei comandi video: segue la barra e quindi il suo timeout di 5 secondi. */
-@Composable
-fun PlayerVideoCommandGuide(
-    videoTransform: PlayerVideoTransform,
-    playbackSpeed: Float,
-    includeSpeed: Boolean,
-    scale: UiScale,
-    modifier: Modifier = Modifier,
-) {
-    val speedHint = if (includeSpeed) " · Velocità (pulsante): ${PlaybackSpeed.label(playbackSpeed)}" else ""
-    val resetHint = if (includeSpeed && videoTransform.isTransformed) " · Ripristina: pulsante" else ""
-    Text(
-        text = "Rosso/verde: zoom +/− ${videoTransform.zoomLabel} · " +
-            "Blu/giallo: ruota ±90° (${videoTransform.rotationDegrees}°)\n" +
-            "Frecce: sposta se zoomato$speedHint$resetHint",
-        color = FvpColors.TextSecondary,
-        fontSize = scale.sp(12f),
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier.testTag("player_command_guide"),
-    )
-}
-
 /** Barra film/episodi: titolo, tempi, avanzamento e pulsanti tracce. */
 @Composable
 fun PlayerControlsBar(
@@ -474,11 +452,14 @@ fun PlayerControlsBar(
     ffmpegActive: Boolean = false,
     /** Vero quando il focus è sul pulsante del volume (vedi `PlayerVolumeKeys`). */
     onVolumeFocusChanged: (Boolean) -> Unit = {},
-    videoTransform: PlayerVideoTransform = PlayerVideoTransform(),
+    /** Non nullo solo per i video dell'Archivio. */
+    videoTransform: PlayerVideoTransform? = null,
+    speedFocusRequester: FocusRequester? = null,
     onPlaybackSpeed: () -> Unit = {},
     onResetVideoTransform: () -> Unit = {},
 ) {
     var progressFocused by remember { mutableStateOf(false) }
+    val archive = videoTransform != null
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -487,11 +468,7 @@ fun PlayerControlsBar(
             .testTag("player_controls_bar"),
         verticalArrangement = Arrangement.spacedBy(scale.dp(8f)),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(scale.dp(16f)),
-        ) {
+        if (!archive) {
             Text(
                 text = state.currentTitle,
                 color = FvpColors.TextPrimary,
@@ -499,16 +476,7 @@ fun PlayerControlsBar(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        // Film, serie e archivio mantengono i comandi, senza la legenda.
-        if (state.isReplay) {
-            PlayerVideoCommandGuide(
-                videoTransform = videoTransform,
-                playbackSpeed = state.playbackSpeed,
-                includeSpeed = true,
-                scale = scale,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
         Row(
@@ -584,12 +552,17 @@ fun PlayerControlsBar(
                 fontSize = scale.sp(14f),
             )
         }
-        PlayerAudioFormat(
-            label = audioFormatLabel,
-            ffmpegActive = ffmpegActive,
-            scale = scale,
-            modifier = Modifier.testTag("player_audio_format"),
-        )
+        // In Archivio l'ora condivide la riga della traccia, non lo spazio
+        // tra il pulsante Velocità, i simboli e Ripristina.
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PlayerAudioFormat(
+                label = audioFormatLabel,
+                ffmpegActive = ffmpegActive,
+                scale = scale,
+                modifier = Modifier.weight(1f).testTag("player_audio_format"),
+            )
+            if (archive) ControlsClock(scale, Modifier.weight(0.25f))
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -600,7 +573,7 @@ fun PlayerControlsBar(
                     } else false
                 },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(scale.dp(12f)),
+            horizontalArrangement = Arrangement.spacedBy(scale.dp(if (archive) 8f else 12f)),
         ) {
             FvpCompactButton(
                 text = "Audio",
@@ -616,8 +589,7 @@ fun PlayerControlsBar(
                 scale = scale,
                 modifier = Modifier.testTag("player_subtitles_button"),
             )
-            // Volume del nostro player: si apre anche con la freccia Giù a
-            // barra chiusa.
+            // Volume del nostro player: si apre anche con Su a barra chiusa.
             FvpCompactButton(
                 text = "Volume ${state.volumeLevel}",
                 onClick = onVolume,
@@ -632,33 +604,41 @@ fun PlayerControlsBar(
                 scale = scale,
                 modifier = Modifier.testTag("player_format_button"),
             )
-            FvpCompactButton(
-                text = "Velocità ${PlaybackSpeed.label(state.playbackSpeed)}",
-                onClick = onPlaybackSpeed,
-                scale = scale,
-                modifier = Modifier.testTag("player_speed_button"),
-            )
-            if (videoTransform.isTransformed) {
+            if (videoTransform != null) {
                 FvpCompactButton(
-                    text = "Ripristina",
-                    onClick = onResetVideoTransform,
+                    text = "Velocità ${PlaybackSpeed.label(state.speedTenths)}",
+                    onClick = onPlaybackSpeed,
                     scale = scale,
-                    modifier = Modifier.testTag("player_video_transform_reset"),
+                    modifier = Modifier
+                        .then(if (speedFocusRequester != null) Modifier.focusRequester(speedFocusRequester) else Modifier)
+                        .testTag("player_speed_button"),
                 )
-            }
-            // Ora corrente in film e serie: angolo in basso a destra del
-            // pannello, sulla riga dei pulsanti. Qui è separata dalla durata
-            // (che sta sopra, sulla barra di avanzamento) invece di finirle
-            // accanto e sembrare un pezzo del minutaggio.
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                MinuteClockText(
-                    scale = scale,
-                    fontSize = scale.sp(15f),
-                    color = FvpColors.TextSecondary,
-                    modifier = Modifier.testTag(PLAYER_CONTROLS_CLOCK_TAG),
-                )
+                ArchiveTransformLegend(scale)
+                if (videoTransform.isTransformed) {
+                    FvpCompactButton(
+                        text = "Ripristina",
+                        onClick = onResetVideoTransform,
+                        scale = scale,
+                        modifier = Modifier.testTag("player_video_transform_reset"),
+                    )
+                }
+            } else {
+                // Film, serie e Replay: l'ora resta in fondo a destra, lontana dal minutaggio.
+                ControlsClock(scale, Modifier.weight(1f))
             }
         }
+    }
+}
+
+@Composable
+private fun ControlsClock(scale: UiScale, modifier: Modifier) {
+    Box(modifier = modifier, contentAlignment = Alignment.CenterEnd) {
+        MinuteClockText(
+            scale = scale,
+            fontSize = scale.sp(15f),
+            color = FvpColors.TextSecondary,
+            modifier = Modifier.testTag(PLAYER_CONTROLS_CLOCK_TAG),
+        )
     }
 }
 
@@ -924,7 +904,7 @@ fun PlayerFormatPanel(
 }
 
 @Composable
-private fun formatColors() = ListItemDefaults.colors(
+internal fun formatColors() = ListItemDefaults.colors(
     containerColor = FvpColors.SurfaceElevated.copy(alpha = PLAYER_CHANNEL_ROW_REST_ALPHA),
     contentColor = FvpColors.TextPrimary,
     focusedContainerColor = FvpColors.SurfaceElevated,

@@ -200,31 +200,34 @@ class ArchivePhotoLoader(
      * anche le panoramiche e le immagini verticali vengono ridotte senza
      * lasciare bitmap molto più grandi del necessario.
      */
-    fun sampleSize(width: Int, height: Int): Int {
-        if (width <= 0 || height <= 0) return 1
-        val targetWidth = targetWidthPx.coerceAtLeast(1)
-        val targetHeight = targetHeightPx.coerceAtLeast(1)
-        val dominantScale = maxOf(
-            width.toDouble() / targetWidth,
-            height.toDouble() / targetHeight,
-        )
-        var sample = 1
-        while (sample <= Int.MAX_VALUE / 2 && sample * 2.0 <= dominantScale) {
-            sample *= 2
-        }
-        // InSampleSize lavora meglio con potenze di due. Se siamo già oltre
-        // metà del passo successivo, arrotondiamo in alto: un lieve upscaling è
-        // preferibile a tenere in cache bitmap quasi quattro volte più grandi.
-        if (sample <= Int.MAX_VALUE / 2 && dominantScale / sample >= sqrt(2.0)) {
-            sample *= 2
-        }
-        return sample
-    }
+    fun sampleSize(width: Int, height: Int): Int =
+        archiveSampleSize(width, height, targetWidthPx, targetHeightPx)
 
     companion object {
         /** Foto tenute in memoria: corrente più le due vicine. */
         const val MAX_CACHED = 3
     }
+}
+
+internal fun archiveSampleSize(width: Int, height: Int, targetWidthPx: Int, targetHeightPx: Int): Int {
+    if (width <= 0 || height <= 0) return 1
+    val targetWidth = targetWidthPx.coerceAtLeast(1)
+    val targetHeight = targetHeightPx.coerceAtLeast(1)
+    val dominantScale = maxOf(
+        width.toDouble() / targetWidth,
+        height.toDouble() / targetHeight,
+    )
+    var sample = 1
+    while (sample <= Int.MAX_VALUE / 2 && sample * 2.0 <= dominantScale) {
+        sample *= 2
+    }
+    // InSampleSize lavora meglio con potenze di due. Se siamo già oltre
+    // metà del passo successivo, arrotondiamo in alto: un lieve upscaling è
+    // preferibile a tenere in cache bitmap quasi quattro volte più grandi.
+    if (sample <= Int.MAX_VALUE / 2 && dominantScale / sample >= sqrt(2.0)) {
+        sample *= 2
+    }
+    return sample
 }
 
 @Suppress("DEPRECATION")

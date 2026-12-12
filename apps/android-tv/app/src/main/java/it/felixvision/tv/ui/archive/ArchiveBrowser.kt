@@ -1,5 +1,6 @@
 package it.felixvision.tv.ui.archive
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -7,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,16 +16,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -58,7 +62,6 @@ import it.felixvision.tv.ui.components.LoadingState
 import it.felixvision.tv.ui.components.UiScale
 import it.felixvision.tv.ui.theme.FvpColors
 import it.felixvision.tv.ui.theme.settingsRowSpacing
-import kotlinx.coroutines.launch
 
 /** Tag di test dell'elenco dell'archivio. */
 const val ARCHIVE_BROWSER_TAG = "archive_section"
@@ -95,9 +98,8 @@ const val ARCHIVE_OPENING_MESSAGE = "Apertura della cartella…"
  * - breadcrumb e numero di elementi sempre in alto; con più archivi abilitati
  *   il pulsante "Cambia archivio" apre la scelta, con uno solo non c'è.
  *
- * La lista è una `LazyColumn` con chiavi stabili e altezze minime: nessuna
- * misura intrinseca, quindi una cartella con migliaia di voci resta
- * scorrevole. La rete gira su [DavReader] (fuori dal thread principale).
+ * Un'unica griglia lazy a una o cinque colonne. Le due viste condividono
+ * ordine, chiavi e ritorno del focus. Solo la vista a icone carica miniature.
  */
 @Composable
 fun ArchiveBrowser(
@@ -113,43 +115,33 @@ fun ArchiveBrowser(
     onPlayVideo: (folderUrl: String, videos: List<ArchiveEntry>, index: Int) -> Unit = { _, _, _ -> },
     onSwitchArchive: (Archive) -> Unit = {},
     onSlideshowSecondsChange: (Int) -> Unit = {},
+    initialGridView: Boolean = false,
+    onGridViewChange: (Boolean) -> Unit = {},
+    loadThumbnail: suspend (ArchiveEntry) -> Bitmap? = { null },
+    playerIsOpen: Boolean = false,
+    refocusTick: Int = 0,
+    returnedVideo: ArchiveEntry? = null,
 ) {
     var path by remember(archive.id) {
         mutableStateOf(ArchivePath.root(initialFolder?.takeIf { it.isNotBlank() } ?: archive.url))
     }
     var entries by remember(archive.id) { mutableStateOf<List<ArchiveEntry>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember(archive.id) { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadTick by remember { mutableStateOf(0) }
     var viewerPhotos by remember { mutableStateOf<List<ArchiveEntry>?>(null) }
     var viewerStart by remember { mutableStateOf(0) }
-    var focusTarget by remember { mutableStateOf<String?>(null) }
+    var grid by remember { mutableStateOf(initialGridView) }
+    val columns = if (grid) ARCHIVE_GRID_COLUMNS else 1
+    val gridState = rememberLazyGridState()
+    var focusTarget by remember(archive.id) { mutableStateOf<String?>(null) }
+    var handledReturn by remember(archive.id) { mutableIntStateOf(refocusTick) }
+    var focusTick by remember { mutableIntStateOf(0) }
     var switchDialogOpen by remember { mutableStateOf(false) }
-
-    val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val browsing = viewerPhotos == null && !playerIsOpen && !switchDialogOpen
     val rowFocusRequesters = remember(archive.id) { mutableMapOf<String, FocusRequester>() }
-    // Focus della sezione stessa: serve quando nessuna riga può prenderlo.
     val rootFocus = remember { FocusRequester() }
-
-    fun requestRowFocus(target: String?) {
-        focusTarget = target
-        scope.launch {
-            val entry = target?.let { url -> entries.firstOrNull { it.url == url } }
-                ?: entries.firstOrNull()
-            if (entry != null) {
-                listState.scrollToItem(entries.indexOf(entry))
-                repeat(3) {
-                    withFrameNanos { }
-                    val requester = rowFocusRequesters[entry.url] ?: return@repeat
-                    val focused = runCatching { requester.requestFocus() }.getOrDefault(false)
-                    if (focused) return@launch
-                }
-            }
-            withFrameNanos { }
-            runCatching { rootFocus.requestFocus() }
-        }
-    }
+    val viewFocus = remember { FocusRequester() }
 
     // Lettura della cartella corrente. Un errore non mostra mai né indirizzo né
     // credenziali: il messaggio arriva da ArchiveError.
@@ -169,18 +161,36 @@ fun ArchiveBrowser(
         }
     }
 
-    // Focus d'ingresso e ritorno dopo Indietro: sulla prima riga dell'elenco.
-    LaunchedEffect(entries, loading, error) {
-        if (!loading && error == null) requestRowFocus(focusTarget)
-    }
-
-    // Nessuna riga a schermo (attesa, errore, cartella vuota): il focus resta
-    // sulla sezione, così Indietro continua a funzionare.
-    LaunchedEffect(loading, error, entries.isEmpty()) {
+    // L'URL identifica la voce anche nelle cartelle miste. Una nuova richiesta
+    // annulla quella precedente: durante un cambio di vista non si deve finire
+    // su una cella non più montata o ripetere un vecchio ritorno dal video.
+    LaunchedEffect(archive.id, entries, loading, error, grid, browsing, focusTick, refocusTick) {
+        if (!browsing) return@LaunchedEffect
         if (loading || error != null || entries.isEmpty()) {
             withFrameNanos { }
-            runCatching { rootFocus.requestFocus() }
+            rootFocus.requestFocus()
+            return@LaunchedEffect
         }
+        if (handledReturn != refocusTick) {
+            handledReturn = refocusTick
+            returnedVideo?.let { focusTarget = it.url }
+        }
+        val index = entries.indexOfFirst { it.url == focusTarget }.coerceAtLeast(0)
+        val entry = entries[index]
+        withFrameNanos { }
+        val layout = gridState.layoutInfo
+        val visible = layout.visibleItemsInfo.firstOrNull { it.key == entry.url }
+        if (visible == null || visible.offset.y < 0 ||
+            visible.offset.y + visible.size.height > layout.viewportEndOffset
+        ) {
+            gridState.scrollToItem(index)
+        }
+        repeat(5) {
+            withFrameNanos { }
+            val requester = rowFocusRequesters[entry.url] ?: return@repeat
+            if (runCatching { requester.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
+        rootFocus.requestFocus()
     }
 
     fun openFolder(entry: ArchiveEntry) {
@@ -206,8 +216,8 @@ fun ArchiveBrowser(
             viewerPhotos != null -> viewerPhotos = null
             switchDialogOpen -> switchDialogOpen = false
             !path.atRoot -> {
+                focusTarget = path.currentUrl
                 path = path.up()
-                focusTarget = null
             }
             else -> onExit()
         }
@@ -247,8 +257,16 @@ fun ArchiveBrowser(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = scale.dp(24f), vertical = scale.dp(10f)),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = scale.dp(24f), vertical = scale.dp(10f))
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
+                            entries.isNotEmpty() && !loading
+                        ) {
+                            focusTick++
+                            true
+                        } else false
+                    },
+                horizontalArrangement = Arrangement.spacedBy(scale.dp(12f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
@@ -280,10 +298,18 @@ fun ArchiveBrowser(
                         modifier = Modifier.testTag(ARCHIVE_SWITCH_BUTTON_TAG),
                     )
                 }
+                ArchiveViewButtons(grid, scale, viewFocus) { useGrid ->
+                    if (grid != useGrid) {
+                        grid = useGrid
+                        onGridViewChange(useGrid)
+                    } else {
+                        focusTick++
+                    }
+                }
             }
 
             when {
-                loading && entries.isEmpty() -> LoadingState(
+                loading -> LoadingState(
                     message = ARCHIVE_OPENING_MESSAGE,
                     scale = scale,
                     modifier = Modifier.fillMaxSize(),
@@ -300,34 +326,52 @@ fun ArchiveBrowser(
                     scale = scale,
                     modifier = Modifier.fillMaxSize(),
                 )
-                else -> LazyColumn(
-                    state = listState,
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = gridState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = scale.dp(24f))
-                        .testTag(ARCHIVE_LIST_TAG),
-                    verticalArrangement = Arrangement.spacedBy(scale.dp(4f)),
+                        .testTag(if (grid) ARCHIVE_GRID_TAG else ARCHIVE_LIST_TAG),
+                    contentPadding = PaddingValues(horizontal = scale.dp(24f), vertical = scale.dp(6f)),
+                    horizontalArrangement = Arrangement.spacedBy(scale.dp(12f)),
+                    verticalArrangement = Arrangement.spacedBy(scale.dp(if (grid) 12f else 4f)),
                 ) {
-                    itemsIndexed(
-                        items = entries,
-                        key = { _, entry -> entry.url },
-                    ) { _, entry ->
-                        // FocusRequester solo dentro remember: la riga lo tiene
-                        // per tutta la vita della voce, anche quando l'elenco
-                        // scorre e il composable viene ricomposto.
-                        val requester = remember(entry.url) {
-                            rowFocusRequesters.getOrPut(entry.url) { FocusRequester() }
+                    itemsIndexed(entries, key = { _, entry -> entry.url }) { index, entry ->
+                        val requester = remember(entry.url) { FocusRequester() }
+                        // Non conservare un FocusRequester per ogni file del NAS.
+                        DisposableEffect(rowFocusRequesters, entry.url) {
+                            rowFocusRequesters[entry.url] = requester
+                            onDispose { rowFocusRequesters.remove(entry.url) }
                         }
-                        ArchiveRow(
+                        ArchiveEntryCard(
                             entry = entry,
                             scale = scale,
-                            modifier = Modifier.focusRequester(requester),
+                            grid = grid,
+                            modifier = Modifier
+                                .focusRequester(requester)
+                                .onFocusChanged { if (it.isFocused) focusTarget = entry.url }
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    // Anche in fondo alla cartella Destra dal margine
+                                    // porta alla scelta della vista; Giù riporta al file.
+                                    val rightEdge = (index + 1) % columns == 0 || index == entries.lastIndex
+                                    if ((event.key == Key.DirectionUp && index < columns) ||
+                                        (event.key == Key.DirectionRight && rightEdge)
+                                    ) {
+                                        viewFocus.requestFocus()
+                                        true
+                                    } else false
+                                },
                             onClick = {
+                                focusTarget = entry.url
                                 when (entry.kind) {
                                     ArchiveKind.FOLDER -> openFolder(entry)
                                     ArchiveKind.VIDEO -> openVideo(entry)
                                     ArchiveKind.PHOTO -> openPhoto(entry)
                                 }
+                            },
+                            thumbnail = { focused ->
+                                ArchiveGridItem(entry, focused, scale, gridState, browsing, loadThumbnail)
                             },
                         )
                     }
@@ -345,11 +389,7 @@ fun ArchiveBrowser(
                 scale = scale,
                 onSlideshowSecondsChange = onSlideshowSecondsChange,
                 onBack = { viewerPhotos = null },
-                onFocusReturn = { viewed ->
-                    // Il focus torna sulla foto appena vista, anche se l'elenco
-                    // deve prima riposizionarsi sulla riga corretta.
-                    requestRowFocus(viewed.url)
-                },
+                onFocusReturn = { viewed -> focusTarget = viewed.url },
             )
         }
 
@@ -368,8 +408,7 @@ fun ArchiveBrowser(
 }
 
 /**
- * Icona del tipo (cartella, video, foto) e nome: nessuna miniatura in questa
- * versione.
+ * Stessa card con il bordo verde nella lista e nella griglia di anteprime.
  *
  * È una [Card] di tv-material con **tutti i colori** previsti dai default (a
  * riposo, con il focus, premuta, disattivata) e la **stessa forma** per
@@ -377,11 +416,13 @@ fun ArchiveBrowser(
  * un minimo, mai una misura intrinseca.
  */
 @Composable
-internal fun ArchiveRow(
+private fun ArchiveEntryCard(
     entry: ArchiveEntry,
     scale: UiScale,
-    modifier: Modifier = Modifier,
+    grid: Boolean,
+    modifier: Modifier,
     onClick: () -> Unit,
+    thumbnail: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember(entry.url) { mutableStateOf(false) }
     val shape = remember(scale) { RoundedCornerShape(scale.dp(8f)) }
@@ -406,6 +447,10 @@ internal fun ArchiveRow(
             pressedBorder = Border(BorderStroke(scale.dp(2f), FvpColors.GreenFocus)),
         ),
     ) {
+        if (grid) {
+            thumbnail(focused)
+            return@Card
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()

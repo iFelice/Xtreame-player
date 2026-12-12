@@ -48,9 +48,14 @@ campo.
   alfabetico naturale e senza distinzione fra maiuscole (`clip 2` prima di
   `clip 10`).
 - **Cosa si vede**: solo cartelle, video (`mp4`, `m4v`, `mkv`, `avi`, `mov`,
-  `webm`, `ts`, `mpg`) e foto (`jpg`, `jpeg`, `png`, `webp`, `gif` statiche,
-  `bmp`). Documenti e ogni altro tipo restano nascosti. Non ci sono miniature:
-  icona del tipo e nome.
+  `webm`, `ts`, `mpg`) e foto (`jpg`, `jpeg`, `png`, `webp`, `gif`, `bmp`).
+  Documenti e ogni altro tipo restano nascosti.
+- **Lista o icone**: i due pulsanti in alto a destra mostrano quattro quadrati
+  e tre righe. La lista è la vista iniziale. L'ultima scelta vale per tutti gli
+  archivi e resta anche alla riapertura. Per arrivare ai pulsanti usare Su dalla
+  prima riga o Destra dal margine destro, anche in fondo alla cartella. Giù
+  riporta alla voce selezionata. In griglia ci sono cinque anteprime per riga,
+  con il nome sotto, un simbolo per le cartelle e uno per i video.
 - **Navigazione**: OK apre una cartella, Indietro risale di un livello e dalla
   radice esce dalla sezione. In alto il breadcrumb con i nomi delle cartelle e
   il numero di elementi.
@@ -61,11 +66,17 @@ campo.
   fine video si passa al successivo e dopo l'ultimo si torna all'elenco. La
   ripresa riparte da dov'era (chiave stabile da archivio + percorso) e le voci
   dell'archivio **non** compaiono in Riprendi, Preferiti, Cerca e Novità.
-- **Foto**: una alla volta, a schermo intero, con il nome e la posizione
-  (`3/27`). Destra e sinistra cambiano foto; OK avvia o ferma la presentazione
-  automatica, con intervallo 3, 5, 10 o 30 secondi (5 di partenza, la scelta si
-  salva) scelto con le frecce su e giù. La presentazione si ferma sull'ultima
-  foto. Indietro torna all'elenco con il focus sull'ultima foto vista.
+- **Foto**: nome, posizione (`3/27`) e comandi spariscono dopo 3 secondi.
+  Solo Su/Giù li richiamano per altri 3 secondi. A comandi visibili, Su/Giù
+  regolano l'intervallo della presentazione (3, 5, 10 o 30 secondi; inizialmente
+  5, la scelta viene salvata). Destra/Sinistra cambiano foto; OK avvia o ferma
+  la presentazione, che si arresta sull'ultima foto. Con zoom attivo i banner
+  restano nascosti e le quattro frecce spostano l'immagine. Su un'immagine
+  trasformata OK ripristina la vista.
+- **Ritorno**: sia dalla presentazione sia dallo sfoglio manuale il focus torna
+  all'ultima foto o all'ultimo video effettivamente visto, anche fuori schermo.
+  La ricerca usa l'URL della voce nella cartella, non l'indice nella coda dei
+  soli video o delle sole foto.
 - **Foto illeggibili**: un avviso non bloccante e si passa oltre, senza bloccare
   la visione.
 
@@ -77,10 +88,33 @@ Replay, Film, Serie, M3U e Guida restano su Media3. Le foto continuano ad
 aprirsi nel visualizzatore. La possibilità di leggere un singolo file dipende
 anche dai codec e dalla risposta del server.
 
-La barra e il telecomando sono condivisi con Film e Serie. La legenda dei
-tasti colorati non compare in queste tre sezioni, ma rosso/verde regolano
-ancora lo zoom e blu/giallo ruotano il video. Restano disponibili pausa,
-velocità, formato, volume e selezione delle tracce interne.
+- Al primo avvio effettivo di **ogni video** il titolo in alto a sinistra e la
+  barra durano 3 secondi. La pausa, la ripresa e il buffering non ripetono il
+  titolo. Su apre il volume, Giù richiama la sola barra: si chiude dopo 5 secondi
+  di inattività, non mentre si sceglie in un pannello.
+- La legenda è la stessa delle foto: rosso **Z+**, verde **Z−**, giallo rotazione
+  antioraria, blu rotazione oraria. Con zoom e barra aperta le frecce spostano il
+  video. OK porta alla timeline e da lì Giù ai pulsanti, incluso **Ripristina**.
+  A barra chiusa Sinistra/Destra tornano ai salti e OK alla pausa/ripresa.
+- **Velocità**: 0,3×, 0,5×, 0,7×, 1×, 1,5× o 2× si applicano subito. In
+  **Personalizza**, Sinistra/Destra modificano il valore di 0,1× (da 0,1× a 3×).
+  L'anteprima parte 1,5 secondi dopo l'ultima modifica. OK conferma anche subito
+  e chiude entrambi i livelli; Indietro annulla e torna alle scelte rapide.
+  La conferma vale anche per i successivi video della stessa sessione. Usciti dal
+  player, si riparte da 1×.
+- Zoom progressivo, rotazione, spostamento e velocità sono **solo dell'Archivio**.
+  In Media3 il menu **Formato** conserva Originale, Zoom (ritaglio), 16:9 e 4:3.
+
+## Anteprime e lettura WebDAV
+
+La lista non scarica anteprime. Nella griglia si caricano solo le celle visibili,
+con al massimo due decodifiche contemporanee e una cache in RAM da 6 MiB. Non si
+salvano foto o fotogrammi su disco. Si campionano le foto sullo stesso GET e
+si prova a estrarre un fotogramma con `MediaMetadataRetriever` da un flusso
+privato di byte. Le letture per ogni video sono limitate (blocchi da 256 KiB,
+massimo 12 richieste di blocco e 2 MiB letti). Se il server non consente il salto,
+il codec non è supportato o l'anteprima non è disponibile, resta l'icona del tipo.
+Questo non cambia la possibilità di aprire il file con LibVLC.
 
 Il client risolve gli `href` relativi rispetto alla cartella WebDAV, anche se
 l'indirizzo salvato non termina con `/`. `ArchiveVideoStream` legge in streaming
@@ -140,7 +174,7 @@ Per portare la stessa protezione all'Archivio servirà:
 
 ## Fuori perimetro (versioni successive)
 
-Inserimento dell'archivio dal telefono e relay, documenti e PDF, miniature,
+Inserimento dell'archivio dal telefono e relay, documenti e PDF,
 integrazione con Riprendi/Preferiti/Cerca, backup dell'archivio.
 
 ## Test
@@ -165,7 +199,12 @@ integrazione con Riprendi/Preferiti/Cerca, backup dell'archivio.
 - `ui/archive/ArchiveBrowserTest` e `ui/archive/ArchivePhotoViewerTest`
   (Robolectric): elenco e conteggio, apertura cartella, Indietro che risale e
   che esce, pulsante "Cambia archivio" solo con più archivi, video che apre il
-  player con la coda, foto avanti/indietro, presentazione con il tempo simulato.
+  player con la coda, passaggio lista/griglia, focus per URL, foto avanti/indietro,
+  presentazione e timer dei banner con il tempo simulato.
+- `ui/archive/ArchiveThumbnailLoaderTest`: preferenza della vista, lettura di una
+  foto, cache in memoria. Le letture del video sono in `ArchiveVideoStreamTest`.
+- `ui/player/PlayerControlsBarTest`, `PlayerSpeedPanelTest` e `PlaybackSpeedTest`:
+  SurfaceView Media3, comandi distinti, conferma e ritardo dell'anteprima.
 - `ui/main/VisibleSectionsTest`: la voce del menu c'è solo con almeno un
   archivio abilitato.
 

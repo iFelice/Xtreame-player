@@ -55,6 +55,7 @@ import androidx.tv.material3.rememberDrawerState
 import it.felixvision.tv.AppContainer
 import it.felixvision.tv.data.archive.Archive
 import it.felixvision.tv.data.archive.ArchiveEntry
+import it.felixvision.tv.data.archive.ArchiveSlideshow
 import it.felixvision.tv.data.catalog.Catalog
 import it.felixvision.tv.data.catalog.Episode
 import it.felixvision.tv.data.catalog.LiveStream
@@ -84,6 +85,7 @@ import it.felixvision.tv.data.sources.SourceType
 import it.felixvision.tv.data.update.UpdateCheckState
 import it.felixvision.tv.ui.access.AccessViewModel
 import it.felixvision.tv.ui.archive.ArchiveBrowser
+import it.felixvision.tv.ui.archive.ArchiveThumbnailLoader
 import it.felixvision.tv.ui.catalog.CatalogViewModel
 import it.felixvision.tv.ui.catalog.CategorySortStore
 import it.felixvision.tv.ui.catalog.FavoritesSection
@@ -221,6 +223,7 @@ fun FvpMainScreen(
     var showExitConfirm by remember(sessionId) { mutableStateOf(false) }
     var playerSession by remember(sessionId, currentServer, currentUsername) { mutableStateOf<PlayerSession?>(null) }
     var playerReturnTick by remember(sessionId) { mutableIntStateOf(0) }
+    var returnArchiveVideo by remember(sessionId) { mutableStateOf<ArchiveEntry?>(null) }
     var returnLiveChannelId by remember(sessionId) { mutableStateOf<String?>(null) }
     var guideReturnChannelId by remember(sessionId) { mutableStateOf<String?>(null) }
     var guideReturnTick by remember(sessionId) { mutableIntStateOf(0) }
@@ -297,12 +300,9 @@ fun FvpMainScreen(
     val archiveSection = remember(archiveSources, currentArchive, chosenArchiveId) {
         archiveSources.firstOrNull { it.id == chosenArchiveId } ?: currentArchive
     }
-    val archiveSlideshowSeconds by produceState(
-        initialValue = it.felixvision.tv.data.archive.ArchiveSlideshow.DEFAULT_SECONDS,
-        archiveRevision,
-    ) {
-        value = runCatching { container.archiveRepository.slideshowSeconds() }
-            .getOrDefault(it.felixvision.tv.data.archive.ArchiveSlideshow.DEFAULT_SECONDS)
+    var archiveSlideshowSeconds by remember { mutableIntStateOf(ArchiveSlideshow.DEFAULT_SECONDS) }
+    LaunchedEffect(archiveRevision) {
+        archiveSlideshowSeconds = container.archiveRepository.slideshowSeconds()
     }
     val drawerSections = remember(archiveSources) {
         visibleDrawerSections(archiveAvailable = archiveSources.isNotEmpty())
@@ -633,6 +633,7 @@ fun FvpMainScreen(
      * la sorgente dati manda l'autenticazione al solo host dell'archivio.
      */
     fun playArchiveVideo(archive: Archive, folderUrl: String, videos: List<ArchiveEntry>, index: Int) {
+        returnArchiveVideo = null
         container.applicationScope.launch { container.archiveRepository.rememberUsed(archive.id) }
         playerSession = PlayerSession(
             id = System.nanoTime(),
@@ -1073,12 +1074,19 @@ fun FvpMainScreen(
                     // non dipende dal catalogo Xtream (che può non esserci).
                     selectedTab == DrawerSection.Archivio && archiveSection != null -> {
                         val active = archiveSection
+                        val thumbnails = remember(active) { ArchiveThumbnailLoader(container.webDavClient, active) }
                         ArchiveBrowser(
                             archive = active,
                             credentials = active.credentials,
                             archives = archiveSources,
                             dav = container.davReader,
                             slideshowSeconds = archiveSlideshowSeconds,
+                            initialGridView = remember { container.archiveRepository.gridView },
+                            onGridViewChange = { container.archiveRepository.gridView = it },
+                            loadThumbnail = thumbnails::load,
+                            playerIsOpen = playerSession != null,
+                            refocusTick = playerReturnTick,
+                            returnedVideo = returnArchiveVideo,
                             scale = scale,
                             modifier = Modifier.fillMaxSize().focusRequester(contentFocusRequester),
                             onExit = {
@@ -1094,6 +1102,7 @@ fun FvpMainScreen(
                             },
                             onSwitchArchive = { chosen -> chosenArchiveId = chosen.id },
                             onSlideshowSecondsChange = { seconds ->
+                                archiveSlideshowSeconds = seconds
                                 scope.launch { container.archiveRepository.setSlideshowSeconds(seconds) }
                             },
                         )
@@ -1474,6 +1483,7 @@ fun FvpMainScreen(
                             myChannelFocusTick += 1
                         }
                     }
+                    PlayerReturnTarget.ARCHIVE -> returnArchiveVideo = info.lastArchiveVideo
                     PlayerReturnTarget.NONE -> returnEpisodeId = info.lastEpisodeId
                 }
             },
