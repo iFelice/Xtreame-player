@@ -1692,7 +1692,7 @@ class PlayerEngine(
     fun openSpeedPanel() {
         if (archivePlayer == null || state.hasModalOverlay) return
         closeVolumePanel()
-        state = state.copy(speedPanel = SpeedPanel.PRESETS, archiveIntroVisible = false)
+        state = state.copy(speedPanel = SpeedPanel.PRESETS, controlsVisible = true, archiveIntroVisible = false)
     }
 
     fun customizeSpeed() {

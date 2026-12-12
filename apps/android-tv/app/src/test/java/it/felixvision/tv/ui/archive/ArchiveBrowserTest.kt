@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -30,6 +31,7 @@ import it.felixvision.tv.data.archive.DavReader
 import it.felixvision.tv.data.archive.DavResult
 import it.felixvision.tv.ui.components.UiScale
 import it.felixvision.tv.ui.theme.FvpTheme
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -75,6 +77,7 @@ class ArchiveBrowserTest {
     /** Archivio finto: risposte pronte per cartella, nessuna rete. */
     private class FakeDav(
         private val folders: Map<String, List<ArchiveEntry>>,
+        private val photoResult: ArchiveFileResult = ArchiveFileResult.Failure(ArchiveError.NOT_FOUND),
     ) : DavReader {
         val listings = mutableListOf<String>()
 
@@ -92,7 +95,7 @@ class ArchiveBrowserTest {
             url: String,
             credentials: ArchiveCredentials,
             rangeStart: Long?,
-        ): ArchiveFileResult = ArchiveFileResult.Failure(ArchiveError.NOT_FOUND)
+        ): ArchiveFileResult = photoResult
     }
 
     private fun rootFolders() = mapOf(
@@ -353,6 +356,41 @@ class ArchiveBrowserTest {
         selected.assertIsFocused()
         assertEquals(listOf(true, false), views)
         assertEquals(listOf(root), dav.listings)
+    }
+
+    @Test
+    fun `sfogliando le foto il focus in griglia salta i video intermedi e scorre fino all ultima foto vista`() {
+        val first = ArchiveEntry("a.png", "$root/a.png", ArchiveKind.PHOTO)
+        val last = ArchiveEntry("z.png", "$root/z.png", ArchiveKind.PHOTO)
+        val entries = listOf(first) + (1..60).map { video("$root/$it.mov", "$it.mov") } + last
+        val image = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        val bytes = ByteArrayOutputStream().use { output ->
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, output))
+            output.toByteArray()
+        }
+        val dav = FakeDav(mapOf(root to entries), ArchiveFileResult.Success(bytes))
+        rule.setContent {
+            FvpTheme {
+                ArchiveBrowser(
+                    archive = archive(),
+                    credentials = credentials,
+                    archives = listOf(archive()),
+                    dav = dav,
+                    slideshowSeconds = 5,
+                    scale = scale,
+                    initialGridView = true,
+                )
+            }
+        }
+        rule.onNodeWithTag(archiveRowTag(first.name)).performSemanticsAction(SemanticsActions.OnClick)
+        val viewer = rule.onNodeWithTag(ARCHIVE_VIEWER_TAG)
+        viewer.assertIsFocused()
+        viewer.performKeyInput { pressKey(Key.DirectionRight) }
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            rule.onAllNodesWithContentDescription(last.name).fetchSemanticsNodes().isNotEmpty()
+        }
+        viewer.performKeyInput { pressKey(Key.Back) }
+        rule.onNodeWithTag(archiveRowTag(last.name)).assertIsDisplayed().assertIsFocused()
     }
 
     @Test

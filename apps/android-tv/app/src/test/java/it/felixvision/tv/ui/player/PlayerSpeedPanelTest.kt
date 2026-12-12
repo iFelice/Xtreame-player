@@ -1,18 +1,18 @@
 package it.felixvision.tv.ui.player
 
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.felixvision.tv.ui.components.UiScale
 import it.felixvision.tv.ui.theme.FvpTheme
@@ -72,21 +72,27 @@ class PlayerSpeedPanelTest {
         val stepper = rule.onNodeWithTag("player_speed_stepper")
         stepper.assertIsFocused()
         rule.onNodeWithTag("player_speed_value").assertTextEquals("1×")
+        // Invia eventi nativi come nel test della pressione lunga di Zapping:
+        // la durata di pressKey non deve sommarsi ai millisecondi del test.
+        fun press(code: Int) {
+            stepper.performKeyPress(KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, code)))
+            stepper.performKeyPress(KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, code)))
+        }
         rule.mainClock.autoAdvance = false
-        stepper.performKeyInput { pressKey(Key.DirectionRight) }
+        press(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
         rule.mainClock.advanceTimeBy(400L)
-        stepper.performKeyInput { pressKey(Key.DirectionRight) }
+        press(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
         rule.mainClock.advanceTimeBy(500L)
-        stepper.performKeyInput { pressKey(Key.DirectionRight) }
-        rule.mainClock.advanceTimeBy(1_400L)
-        rule.onNodeWithTag("player_speed_value").assertTextEquals("1,3×")
-        assertTrue(previews.isEmpty())
-        rule.mainClock.advanceTimeBy(200L)
+        press(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
+        rule.mainClock.advanceTimeBy(1_440L)
+        assertEquals(emptyList<Int>(), previews)
+        rule.mainClock.advanceTimeBy(112L)
         assertEquals(listOf(13), previews)
         assertTrue(confirmed.isEmpty())
-        stepper.performKeyInput { pressKey(Key.DirectionLeft) }
+        rule.onNodeWithTag("player_speed_value").assertTextEquals("1,3×")
+        press(AndroidKeyEvent.KEYCODE_DPAD_LEFT)
         rule.mainClock.advanceTimeBy(100L)
-        stepper.performKeyInput { pressKey(Key.DirectionCenter) }
+        press(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
         rule.mainClock.advanceTimeBy(2_000L)
         rule.mainClock.autoAdvance = true
         rule.onNodeWithTag("player_speed_panel").assertDoesNotExist()

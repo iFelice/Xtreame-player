@@ -132,8 +132,10 @@ private fun CustomSpeed(
         val value = draft
         if (value == lastPreview) return@LaunchedEffect
         delay(PlaybackSpeed.PREVIEW_DELAY_MILLIS)
-        preview(value)
-        lastPreview = value
+        if (value == draft) {
+            preview(value)
+            lastPreview = value
+        }
     }
     fun adjust(delta: Int) { draft = PlaybackSpeed.clamp(draft + delta) }
 
@@ -143,11 +145,16 @@ private fun CustomSpeed(
             .background(FvpColors.SurfaceElevated, RoundedCornerShape(scale.dp(8f)))
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
+                // Chiudi al rilascio: lo stesso OK non deve riaprire Velocità
+                // quando il focus torna sul pulsante della barra.
+                if (event.key == Key.Enter || event.key == Key.DirectionCenter) {
+                    if (event.type == KeyEventType.KeyUp) onConfirm(draft)
+                    return@onPreviewKeyEvent true
+                }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.DirectionLeft -> adjust(-1)
                     Key.DirectionRight -> adjust(1)
-                    Key.Enter, Key.DirectionCenter -> onConfirm(draft)
                     Key.DirectionUp, Key.DirectionDown -> Unit
                     else -> return@onPreviewKeyEvent false
                 }
@@ -158,7 +165,7 @@ private fun CustomSpeed(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SpeedStep("−", draft > 1, scale) { adjust(-1) }
+        SpeedStep("−", draft > PlaybackSpeed.MIN, scale) { adjust(-1) }
         Text(
             text = PlaybackSpeed.label(draft),
             fontSize = scale.sp(21f),
@@ -166,7 +173,7 @@ private fun CustomSpeed(
             color = FvpColors.TextPrimary,
             modifier = Modifier.testTag("player_speed_value"),
         )
-        SpeedStep("+", draft < 30, scale) { adjust(1) }
+        SpeedStep("+", draft < PlaybackSpeed.MAX, scale) { adjust(1) }
     }
     Text(
         text = "OK · Conferma",

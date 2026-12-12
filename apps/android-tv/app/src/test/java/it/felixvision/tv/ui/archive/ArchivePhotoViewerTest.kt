@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -166,7 +167,9 @@ class ArchivePhotoViewerTest {
             rule.onAllNodesWithTag(ARCHIVE_VIEWER_IMAGE_TAG).fetchSemanticsNodes().isNotEmpty()
         }
 
-        rule.onNodeWithTag(ARCHIVE_VIEWER_POSITION_TAG).assertTextEquals("11/12")
+        // Dopo una raffica il banner può essere già scaduto: l'identità
+        // verificata è quella dell'immagine stessa, non della didascalia.
+        rule.onNodeWithContentDescription("11.png").assertIsDisplayed()
         rule.onNodeWithTag(ARCHIVE_VIEWER_IMAGE_TAG).assertIsDisplayed()
     }
 

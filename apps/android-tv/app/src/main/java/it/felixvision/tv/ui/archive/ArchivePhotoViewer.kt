@@ -385,7 +385,7 @@ fun ArchivePhotoViewer(
                 when (asset) {
                     is ArchivePhotoAsset.Still -> Image(
                         bitmap = asset.bitmap.asImageBitmap(),
-                        contentDescription = current?.name.orEmpty(),
+                        contentDescription = null, // Il contenitore identifica anche le GIF.
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )

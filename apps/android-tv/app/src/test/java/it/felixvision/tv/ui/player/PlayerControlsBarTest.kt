@@ -2,13 +2,13 @@ package it.felixvision.tv.ui.player
 
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
@@ -59,6 +59,8 @@ class PlayerControlsBarTest {
         var positionMillis by mutableStateOf(0L)
         var isReplay by mutableStateOf(false)
         var archive by mutableStateOf(false)
+        var width by mutableStateOf(960)
+        var scale by mutableStateOf(UiScale(1f))
 
         rule.setContent {
             val progressFocus = remember { FocusRequester() }
@@ -71,12 +73,14 @@ class PlayerControlsBarTest {
                 PlayerControlsBar(
                     state = PlayerUiState(
                         currentTitle = "clip.mp4",
+                        speedTenths = 29,
+                        volumeLevel = 15,
                         isPlaying = true,
                         isReplay = isReplay,
                         positionMillis = positionMillis,
                         durationMillis = 120_000L,
                     ),
-                    scale = UiScale(1f),
+                    scale = scale,
                     audioFocusRequester = audioFocus,
                     progressFocusRequester = progressFocus,
                     onTogglePlay = { toggleCalls++ },
@@ -85,7 +89,7 @@ class PlayerControlsBarTest {
                     onSubtitles = {},
                     onVolume = {},
                     onFormat = {},
-                    modifier = Modifier.width(960.dp),
+                    modifier = Modifier.width(width.dp),
                     videoTransform = if (archive) PlayerVideoTransform(zoom = 1.25f) else null,
                     onPlaybackSpeed = { speedCalls++ },
                     onResetVideoTransform = { resetCalls++ },
@@ -153,14 +157,25 @@ class PlayerControlsBarTest {
 
         rule.runOnIdle { archive = true }
         rule.onNodeWithText("clip.mp4").assertDoesNotExist()
-        rule.onNodeWithTag("player_speed_button").assertTextEquals("Velocità 1×")
+        rule.onNodeWithTag("player_speed_button").assertTextEquals("Velocità 2,9×")
         rule.onNodeWithTag("player_video_transform_reset").assertExists()
-        val speed = rule.onNodeWithTag("player_speed_button").fetchSemanticsNode().boundsInRoot
-        val guide = rule.onNodeWithTag(ARCHIVE_LEGEND_TAG).fetchSemanticsNode().boundsInRoot
-        val reset = rule.onNodeWithTag("player_video_transform_reset").fetchSemanticsNode().boundsInRoot
-        assertTrue(guide.left >= speed.right && guide.right <= reset.left)
-        assertTrue(reset.width > 50f && reset.right <= bar.right)
-        rule.onNodeWithTag("player_controls_clock").assertExists()
+        // Verifica la riga più affollata (percentuali e soglia testi reali),
+        // non solo lo spazio extra disponibile sull'emulatore da 1920 dp.
+        for ((screenWidth, design) in listOf(960 to 1f, 960 to 0.9f, 800 to 0.8f)) {
+            for (factor in listOf(1f, 0.85f, 0.7f)) {
+                rule.runOnIdle {
+                    width = screenWidth
+                    scale = UiScale(design * factor, design)
+                }
+                fun bounds(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                val speed = bounds("player_speed_button")
+                val guide = bounds(ARCHIVE_LEGEND_TAG)
+                val reset = bounds("player_video_transform_reset")
+                assertTrue(guide.left >= speed.right && guide.right <= reset.left)
+                assertTrue(reset.width > 50f && reset.right <= bounds("player_controls_bar").right)
+                assertTrue(bounds("player_controls_clock").bottom <= speed.top)
+            }
+        }
         rule.onNodeWithTag("player_speed_button")
             .performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle { assertEquals(1, speedCalls) }
