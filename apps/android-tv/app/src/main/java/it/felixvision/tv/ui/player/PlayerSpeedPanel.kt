@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -40,7 +41,6 @@ import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
 import it.felixvision.tv.ui.components.UiScale
 import it.felixvision.tv.ui.theme.FvpColors
-import kotlinx.coroutines.delay
 
 /** Due livelli alternativi: nessuna finestra opaca o oscuramento sul video. */
 @Composable
@@ -125,19 +125,21 @@ private fun CustomSpeed(
     onConfirm: (Int) -> Unit,
 ) {
     var draft by remember { mutableIntStateOf(current) }
-    var lastPreview by remember { mutableIntStateOf(current) }
-    val preview by rememberUpdatedState(onPreview)
-    // Cambio del numero o chiusura del pannello annullano l'anteprima in attesa.
-    LaunchedEffect(draft) {
-        val value = draft
-        if (value == lastPreview) return@LaunchedEffect
-        delay(PlaybackSpeed.PREVIEW_DELAY_MILLIS)
-        if (value == draft) {
-            preview(value)
-            lastPreview = value
-        }
+    val scope = rememberCoroutineScope()
+    val applyPreview by rememberUpdatedState(onPreview)
+    val preview = remember(scope) { SpeedPreview(current, scope) { applyPreview(it) } }
+
+    fun adjust(delta: Int) {
+        val next = PlaybackSpeed.clamp(draft + delta)
+        if (next == draft) return
+        draft = next
+        preview.schedule(next)
     }
-    fun adjust(delta: Int) { draft = PlaybackSpeed.clamp(draft + delta) }
+
+    fun confirm() {
+        preview.cancel()
+        onConfirm(draft)
+    }
 
     Row(
         modifier = Modifier
@@ -148,7 +150,7 @@ private fun CustomSpeed(
                 // Chiudi al rilascio: lo stesso OK non deve riaprire Velocità
                 // quando il focus torna sul pulsante della barra.
                 if (event.key == Key.Enter || event.key == Key.DirectionCenter) {
-                    if (event.type == KeyEventType.KeyUp) onConfirm(draft)
+                    if (event.type == KeyEventType.KeyUp) confirm()
                     return@onPreviewKeyEvent true
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -179,7 +181,7 @@ private fun CustomSpeed(
         text = "OK · Conferma",
         color = FvpColors.TextPrimary,
         fontSize = scale.sp(13f),
-        modifier = Modifier.focusProperties { canFocus = false }.clickable { onConfirm(draft) },
+        modifier = Modifier.focusProperties { canFocus = false }.clickable { confirm() },
     )
 }
 
