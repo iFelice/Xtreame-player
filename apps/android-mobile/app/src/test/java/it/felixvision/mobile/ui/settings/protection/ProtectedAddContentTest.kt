@@ -209,6 +209,18 @@ class ProtectedAddContentTest {
         settle()
     }
 
+    /** Attende anche il ricalcolo della spunta dopo la revisione del DataStore. */
+    private fun awaitSelected(tag: String) {
+        rule.waitUntil(timeoutMillis = 5_000L) {
+            scheduler.runCurrent()
+            runCatching {
+                rule.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.Selected]
+            }.getOrDefault(false)
+        }
+        settle()
+        rule.onNodeWithTag(tag).assertIsSelected()
+    }
+
     private fun storedData() = runBlocking { store.get(server, username) }
 
     /**
@@ -291,7 +303,7 @@ class ProtectedAddContentTest {
                 it.kind == ProtectedKind.VOD.storageKey && it.itemId == "202"
             }
         }
-        rule.onNodeWithTag("protected_itemrow_vod_202").assertIsSelected()
+        awaitSelected("protected_itemrow_vod_202")
     }
 
     @Test
@@ -317,7 +329,7 @@ class ProtectedAddContentTest {
         pressBack()
         click(categoryRow(ProtectedKind.VOD, "v2"))
         awaitTag("protected_itemrow_vod_201")
-        rule.onNodeWithTag("protected_itemrow_vod_201").assertIsSelected()
+        awaitSelected("protected_itemrow_vod_201")
     }
 
     // --- Elenco "Nascosti" ---
