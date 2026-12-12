@@ -9,12 +9,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.felixvision.tv.ui.components.UiScale
@@ -121,11 +122,11 @@ class PlayerControlsBarTest {
         progress.assertIsFocused()
         rule.onNodeWithTag("player_progress_knob").assertExists()
 
-        rule.onNodeWithTag("player_speed_button").performClick()
-        rule.onNodeWithTag("player_video_transform_reset").performClick()
-        rule.runOnIdle {
-            assertEquals(1, speedCalls)
-            assertEquals(1, resetCalls)
-        }
+        rule.onNodeWithTag("player_speed_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle { assertEquals(1, speedCalls) }
+        rule.onNodeWithTag("player_video_transform_reset")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle { assertEquals(1, resetCalls) }
     }
 }

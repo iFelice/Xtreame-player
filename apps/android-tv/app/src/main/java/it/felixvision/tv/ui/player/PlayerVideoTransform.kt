@@ -81,7 +81,10 @@ data class PlayerVideoTransform(
         viewportWidth: Float,
         viewportHeight: Float,
     ): PlayerVideoTransform {
-        if (contentWidth <= 0f || contentHeight <= 0f || viewportWidth <= 0f || viewportHeight <= 0f) {
+        if (!isZoomed ||
+            contentWidth <= 0f || contentHeight <= 0f ||
+            viewportWidth <= 0f || viewportHeight <= 0f
+        ) {
             return copy(translationX = 0f, translationY = 0f)
         }
         val quarterTurn = rotationDegrees % HALF_TURN != 0
