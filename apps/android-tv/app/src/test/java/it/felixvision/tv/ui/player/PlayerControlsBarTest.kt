@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -41,6 +42,7 @@ class PlayerControlsBarTest {
         var resetCalls = 0
         val seekCalls = mutableListOf<Int>()
         var positionMillis by mutableStateOf(0L)
+        var isReplay by mutableStateOf(false)
 
         rule.setContent {
             val progressFocus = remember { FocusRequester() }
@@ -51,7 +53,12 @@ class PlayerControlsBarTest {
             }
             FvpTheme {
                 PlayerControlsBar(
-                    state = PlayerUiState(isPlaying = true, positionMillis = positionMillis, durationMillis = 120_000L),
+                    state = PlayerUiState(
+                        isPlaying = true,
+                        isReplay = isReplay,
+                        positionMillis = positionMillis,
+                        durationMillis = 120_000L,
+                    ),
                     scale = UiScale(1f),
                     audioFocusRequester = audioFocus,
                     progressFocusRequester = progressFocus,
@@ -68,7 +75,8 @@ class PlayerControlsBarTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithTag("player_command_guide").assertExists()
+        rule.onNodeWithTag("player_command_guide").assertDoesNotExist()
+        rule.onNodeWithText("Rosso/verde", substring = true).assertDoesNotExist()
         rule.onNodeWithTag("player_speed_button").assertTextEquals("Velocità 1×")
         rule.onNodeWithTag("player_video_transform_reset").assertExists()
 
@@ -128,5 +136,9 @@ class PlayerControlsBarTest {
         rule.onNodeWithTag("player_video_transform_reset")
             .performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle { assertEquals(1, resetCalls) }
+
+        // Nel Replay dei canali Live la legenda resta invariata.
+        rule.runOnIdle { isReplay = true }
+        rule.onNodeWithTag("player_command_guide").assertExists()
     }
 }

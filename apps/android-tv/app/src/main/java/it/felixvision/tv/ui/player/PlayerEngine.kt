@@ -29,8 +29,9 @@ import it.felixvision.tv.data.channels.MyChannelPlayback
 import it.felixvision.tv.data.continuewatching.ContinueEntry
 import it.felixvision.tv.data.continuewatching.ContinueEpisode
 import it.felixvision.tv.data.archive.ArchiveEntry
-import it.felixvision.tv.data.archive.ArchiveHttpDataSource
+import it.felixvision.tv.data.archive.ArchiveError
 import it.felixvision.tv.data.archive.ArchiveIds
+import it.felixvision.tv.data.archive.ArchiveVideoStream
 import it.felixvision.tv.data.epg.EpgProgram
 import it.felixvision.tv.data.epg.CatchupRules
 import it.felixvision.tv.data.playback.AudioFormatLabels
@@ -61,8 +62,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Motore del player: possiede l'istanza di ExoPlayer e lo stato della
- * schermata. ExoPlayer viene rilasciato in onStop e alla chiusura, salvando la
+ * Stato e comandi condivisi tra ExoPlayer e, solo per l'Archivio, LibVLC.
+ * Il player attivo viene rilasciato in onStop e alla chiusura, salvando la
  * posizione; nessun URL con credenziali viene scritto nei log.
  */
 class PlayerEngine(
@@ -143,6 +144,9 @@ class PlayerEngine(
     var exoPlayer by mutableStateOf<ExoPlayer?>(null)
         private set
 
+    internal var archivePlayer by mutableStateOf<ArchiveVlcPlayer?>(null)
+        private set
+
     private var replayProgram: EpgProgram? = null
     private var replayBaseMillis: Long = 0L
     private var replayDurationMillis: Long = 0L
@@ -161,7 +165,7 @@ class PlayerEngine(
     private var bannerJob: Job? = null
     private val channelNumberSession = ChannelNumberSession(numbering = liveNumbering)
     private var channelNumberJob: Job? = null
-    // Volume del nostro ExoPlayer (0-15): livello caricato da DataStore all'avvio.
+    // Volume del nostro player (0-15): livello caricato da DataStore all'avvio.
     private var volumeLevel: Int = PlayerVolume.DEFAULT_LEVEL
     private var volumeJob: Job? = null
 
@@ -555,8 +559,8 @@ class PlayerEngine(
     fun onHostStop() {
         if (exited) return
         hostStopped = true
-        wasPlayingBeforeStop = state.isPlaying
-        lastPositionBeforeStop = exoPlayer?.currentPosition ?: state.positionMillis
+        wasPlayingBeforeStop = archivePlayer?.playWhenReady ?: state.isPlaying
+        lastPositionBeforeStop = playerPosition()
         saveProgress()
         destroyPlayer()
         container.playbackActivity.setActive(false)
@@ -579,11 +583,11 @@ class PlayerEngine(
         if (!exited) {
             exited = true
             val contentKey = progressKey()
-            val position = exoPlayer?.currentPosition ?: state.positionMillis
+            val position = playerPosition()
             val duration = playerDuration().takeIf { it > 0L } ?: state.durationMillis
             if (contentKey != null) {
                 container.applicationScope.launch {
-                    persistWatchState(position.coerceAtLeast(0L), duration)
+                    persistWatchState(contentKey, position.coerceAtLeast(0L), duration)
                 }
             }
         }
@@ -606,11 +610,11 @@ class PlayerEngine(
             lastEpisodeId = currentEpisode()?.episode?.id,
         )
         val contentKey = progressKey()
-        val position = exoPlayer?.currentPosition ?: state.positionMillis
+        val position = playerPosition()
         val duration = playerDuration().takeIf { it > 0L } ?: state.durationMillis
         scope.launch {
             if (contentKey != null) {
-                persistWatchState(position.coerceAtLeast(0L), duration)
+                persistWatchState(contentKey, position.coerceAtLeast(0L), duration)
             }
             destroyPlayer()
             container.playbackActivity.setActive(false)
@@ -622,6 +626,12 @@ class PlayerEngine(
 
     private fun buildPlayer(startPositionMillis: Long, autoPlay: Boolean) {
         if (exited) return
+        // La sorgente, non l'estensione, sceglie il motore. Anche in caso
+        // d'errore i file privati non entrano nel percorso HTTP di Media3.
+        if (source is PlaybackSource.Archive) {
+            buildArchivePlayer(source, startPositionMillis, autoPlay)
+            return
+        }
         val url = currentUrl()
         if (url == null) {
             if (replayProgram != null) {
@@ -649,15 +659,7 @@ class PlayerEngine(
         // Con gli header della lista (`#EXTVLCOPT`) il server riconosce la
         // richiesta: senza, quelle voci rispondono 403.
         val requestHeaders = currentRequestHeaders()
-        val mediaSourceFactory = archiveSession()?.let { archive ->
-            // Archivio: la sorgente dati manda l'intestazione di autenticazione
-            // al solo host dell'archivio e il seek passa dal Range di Media3.
-            PlayerNetworkConfig.mediaSourceFactoryFor(
-                context = context,
-                streamUrl = url,
-                dataSourceFactory = ArchiveHttpDataSource.factory(archive),
-            )
-        } ?: PlayerNetworkConfig.mediaSourceFactory(
+        val mediaSourceFactory = PlayerNetworkConfig.mediaSourceFactory(
             context = context,
             streamUrl = url,
             headers = requestHeaders,
@@ -715,7 +717,99 @@ class PlayerEngine(
         )
     }
 
+    private fun buildArchivePlayer(
+        source: PlaybackSource.Archive,
+        startPositionMillis: Long,
+        autoPlay: Boolean,
+    ) {
+        val archive = session.archive?.takeIf { it.id == source.archiveId }
+        val video = currentArchiveVideo()
+        if (archive == null || video == null) {
+            showArchiveError(ArchiveError.NOT_ALLOWED)
+            return
+        }
+        state = state.copy(
+            isReady = true,
+            isPlaying = false,
+            isBuffering = autoPlay && !hostStopped,
+            positionMillis = startPositionMillis,
+            currentTitle = video.name,
+            errorMessage = null,
+            audioFormatLabel = "",
+            audioTracks = emptyList(),
+            subtitleTracks = emptyList(),
+            subtitlesDisabled = true,
+        )
+        if (hostStopped) {
+            lastPositionBeforeStop = startPositionMillis
+            wasPlayingBeforeStop = autoPlay
+            return
+        }
+        // Non aprire il file né far partire l'audio sotto la domanda "Riprendi".
+        if (state.resumePositionMillis != null) return
+
+        val playback = ArchiveVlcPlayer(
+            stream = ArchiveVideoStream(container.webDavClient, archive, video),
+            onChanged = ::onArchiveChanged,
+            onEnded = ::handlePlaybackEnded,
+            onError = ::showArchiveError,
+        )
+        archivePlayer = playback
+        container.playbackActivity.setActive(true)
+        playback.open(
+            context = context,
+            scope = scope,
+            startPositionMillis = startPositionMillis,
+            autoPlay = autoPlay,
+            initialVolume = PlayerVolume.volumeForLevel(volumeLevel),
+            initialSpeed = state.playbackSpeed,
+        )
+    }
+
+    private fun onArchiveChanged() {
+        val playback = archivePlayer ?: return
+        val paused = state.isPlaying && !playback.isPlaying
+        state = state.copy(
+            isPlaying = playback.isPlaying,
+            isBuffering = playback.isBuffering,
+            positionMillis = playback.positionMillis,
+            durationMillis = playback.durationMillis.takeIf { it > 0L } ?: state.durationMillis,
+            audioFormatLabel = playback.audioFormatLabel,
+            audioTracks = playback.audioTracks,
+            subtitleTracks = playback.subtitleTracks,
+            subtitlesDisabled = playback.subtitleTracks.none { it.selected },
+        )
+        if (paused) saveProgress()
+    }
+
+    private fun showArchiveError(error: ArchiveError?) {
+        if (exited || hostStopped) return
+        AppLog.warn("Archivio: riproduzione non riuscita (${error?.name ?: "LibVLC"})")
+        saveProgress()
+        state = state.copy(
+            isReady = true,
+            isPlaying = false,
+            isBuffering = false,
+            positionMillis = playerPosition(),
+            controlsVisible = false,
+            volumePanelVisible = false,
+            trackPanel = null,
+            formatPanelVisible = false,
+            resumePositionMillis = null,
+            errorMessage = when (error) {
+                null -> PlaybackErrors.GENERIC
+                ArchiveError.NOT_FOUND -> "Video non trovato"
+                else -> error.message
+            },
+        )
+        destroyPlayer()
+        container.playbackActivity.setActive(false)
+    }
+
     private fun destroyPlayer() {
+        archivePlayer?.release()
+        archivePlayer = null
+        lastWatchedPositionMillis = 0L
         // Il cane da guardia muore con il player: un'interruzione voluta non
         // deve contare come stallo.
         watchdogJob?.cancel()
@@ -723,9 +817,6 @@ class PlayerEngine(
         cancelStableReadyReset()
         val player = exoPlayer ?: return
         exoPlayer = null
-        // La posizione riparte da zero: al prossimo aggiornamento il conto del
-        // tempo di visione si riallinea da solo.
-        lastWatchedPositionMillis = 0L
         player.removeListener(playerListener)
         player.removeAnalyticsListener(analyticsListener)
         player.release()
@@ -758,10 +849,6 @@ class PlayerEngine(
                 )
             }
         }
-        // Archivio: l'indirizzo è già assoluto e non contiene credenziali
-        // (viaggiano nell'intestazione della sorgente dati). Non passa da
-        // [StreamUrls.build], che compone indirizzi Xtream.
-        if (source is PlaybackSource.Archive) return currentArchiveVideo()?.url
         val target = when (val currentSource = source) {
             is PlaybackSource.Live -> {
                 val channel = currentLiveChannel() ?: return null
@@ -790,7 +877,7 @@ class PlayerEngine(
                     containerExtension = current.episode.containerExtension,
                 )
             }
-            // L'archivio è già uscito qui sopra.
+            // I file WebDAV non hanno un URL da passare a ExoPlayer.
             is PlaybackSource.Archive -> return null
         }
         return StreamUrls.build(
@@ -906,20 +993,19 @@ class PlayerEngine(
     /** Vero quando la coda è quella dell'archivio (Successivo/Precedente attivi). */
     val hasArchiveQueue: Boolean get() = archiveQueue.isNotEmpty()
 
-    /** Archivio della sessione, solo quando la sorgente è un suo video. */
-    private fun archiveSession(): it.felixvision.tv.data.archive.Archive? =
-        if (source is PlaybackSource.Archive) session.archive else null
+    private fun playerPosition(): Long =
+        archivePlayer?.positionMillis ?: exoPlayer?.currentPosition ?: state.positionMillis
 
     private fun playerDuration(): Long {
-        val duration = exoPlayer?.duration ?: return 0L
+        val duration = archivePlayer?.durationMillis ?: exoPlayer?.duration ?: return 0L
         return if (duration == C.TIME_UNSET || duration < 0L) 0L else duration
     }
 
     // --- Aggiornamento periodico e salvataggio ---
 
     fun refreshPosition() {
-        val player = exoPlayer ?: return
-        val position = player.currentPosition.coerceAtLeast(0L)
+        val playing = archivePlayer?.isPlaying ?: exoPlayer?.isPlaying ?: return
+        val position = playerPosition().coerceAtLeast(0L)
         val duration = playerDuration()
         val shownPosition = if (replayProgram != null) replayBaseMillis + position else position
         if (replayProgram != null && replayDurationMillis > 0L && shownPosition >= replayDurationMillis) {
@@ -929,9 +1015,9 @@ class PlayerEngine(
         state = state.copy(
             positionMillis = shownPosition,
             durationMillis = if (replayProgram != null) replayDurationMillis else if (duration > 0L) duration else state.durationMillis,
-            isPlaying = player.isPlaying,
+            isPlaying = playing,
         )
-        trackStillWatching(positionMillis = position, playing = player.isPlaying)
+        trackStillWatching(positionMillis = position, playing = playing)
         updateNextEpisodePrompt(
             positionMillis = position,
             durationMillis = if (duration > 0L) duration else state.durationMillis,
@@ -941,17 +1027,18 @@ class PlayerEngine(
     fun saveProgress(completed: Boolean = false) {
         // Il Live non ha né avanzamento né voce in "Continua a guardare".
         if (isLiveSource) return
-        if (progressKey() == null) return
-        val player = exoPlayer ?: return
+        if (exoPlayer == null && archivePlayer == null) return
+        // La coda può essere già avanzata quando parte la scrittura su IO.
+        val contentKey = progressKey() ?: return
         val duration = playerDuration().takeIf { it > 0L } ?: state.durationMillis
         val position = if (completed && duration > 0L) {
             duration
         } else {
-            player.currentPosition.coerceAtLeast(0L)
+            playerPosition().coerceAtLeast(0L)
         }
         if (position <= 0L && duration <= 0L) return
         container.applicationScope.launch {
-            persistWatchState(position.coerceAtLeast(0L), duration)
+            persistWatchState(contentKey, position.coerceAtLeast(0L), duration)
         }
     }
 
@@ -959,8 +1046,7 @@ class PlayerEngine(
      * Salva l'avanzamento e aggiorna l'archivio "Continua a guardare" con gli
      * stessi valori: un solo punto di scrittura per posizione e archivio.
      */
-    private suspend fun persistWatchState(positionMillis: Long, durationMillis: Long) {
-        val contentKey = progressKey() ?: return
+    private suspend fun persistWatchState(contentKey: String, positionMillis: Long, durationMillis: Long) {
         runCatching {
             container.progressStore.save(
                 session.server,
@@ -1094,8 +1180,7 @@ class PlayerEngine(
      * si torna all'elenco (la schermata dell'archivio), senza ricominciare.
      */
     fun nextArchive() {
-        if (archiveQueue.isEmpty()) return
-        if (exited || state.hasModalOverlay) return
+        if (archiveQueue.isEmpty() || !state.isReady || exited || state.hasModalOverlay) return
         val next = MoviePlaylist.nextIndex(archiveIndex, archiveQueue.size)
         if (next < 0) {
             requestExit()
@@ -1106,8 +1191,7 @@ class PlayerEngine(
 
     /** Precedente dell'archivio: il video prima; sul primo non fa nulla. */
     fun previousArchive() {
-        if (archiveQueue.isEmpty()) return
-        if (exited || state.hasModalOverlay) return
+        if (archiveQueue.isEmpty() || !state.isReady || exited || state.hasModalOverlay) return
         if (archiveIndex == 0) return
         switchArchive(MoviePlaylist.previousIndex(archiveIndex, archiveQueue.size))
     }
@@ -1118,22 +1202,16 @@ class PlayerEngine(
      */
     private fun switchArchive(newIndex: Int) {
         if (exited) return
-        val leaving = currentArchiveVideo() ?: return
-        val position = exoPlayer?.currentPosition ?: state.positionMillis
-        val duration = playerDuration().takeIf { it > 0L } ?: state.durationMillis
+        saveProgress()
         destroyPlayer()
-        if (position > 0L || duration > 0L) {
-            container.applicationScope.launch {
-                persistWatchState(position.coerceAtLeast(0L), duration)
-            }
-        }
         archiveIndex = newIndex
-        val next = currentArchiveVideo() ?: return
-        if (next.url != leaving.url) {
-            // Un video nuovo parte dall'inizio (o dalla sua ripresa), non dalla
-            // posizione del precedente.
-            state = state.copy(positionMillis = 0L, durationMillis = 0L)
-        }
+        state = state.copy(
+            positionMillis = 0L,
+            durationMillis = 0L,
+            controlsVisible = false,
+            trackPanel = null,
+            formatPanelVisible = false,
+        )
         buildPlayer(startPositionMillis = 0L, autoPlay = true)
     }
 
@@ -1513,7 +1591,9 @@ class PlayerEngine(
     fun changeVolume(delta: Int) {
         val updated = PlayerVolume.step(volumeLevel, delta)
         volumeLevel = updated
-        exoPlayer?.volume = PlayerVolume.volumeForLevel(updated)
+        val volume = PlayerVolume.volumeForLevel(updated)
+        exoPlayer?.volume = volume
+        archivePlayer?.setVolume(volume)
         state = state.copy(volumeLevel = updated, volumePanelVisible = true)
         scheduleVolumeHide()
         scope.launch {
@@ -1583,6 +1663,11 @@ class PlayerEngine(
     // --- Comandi VOD ---
 
     fun togglePlayPause() {
+        archivePlayer?.let {
+            it.togglePlayPause()
+            showControls()
+            return
+        }
         val player = exoPlayer ?: return
         if (player.isPlaying) {
             player.pause()
@@ -1600,6 +1685,7 @@ class PlayerEngine(
         if (isLiveSource && replayProgram == null) return
         val speed = PlaybackSpeed.next(state.playbackSpeed)
         exoPlayer?.setPlaybackParameters(PlaybackParameters(speed))
+        archivePlayer?.setSpeed(speed)
         state = state.copy(playbackSpeed = speed, controlsVisible = true)
     }
 
@@ -1613,8 +1699,8 @@ class PlayerEngine(
 
     fun seekBySeconds(seconds: Int) {
         if (isLiveSource && replayProgram == null) return
-        val player = exoPlayer ?: return
         if (replayProgram != null) {
+            val player = exoPlayer ?: return
             val targetShown = (state.positionMillis + seconds * 1_000L).coerceIn(0L, replayDurationMillis)
             if (player.isCurrentMediaItemSeekable) {
                 player.seekTo((targetShown - replayBaseMillis).coerceAtLeast(0L))
@@ -1634,12 +1720,13 @@ class PlayerEngine(
             }
             return
         }
+        if (archivePlayer == null && exoPlayer == null) return
         val duration = playerDuration()
-        var target = player.currentPosition + seconds * 1_000L
-        target = target.coerceAtLeast(0L)
+        var target = (playerPosition() + seconds * 1_000L).coerceAtLeast(0L)
         if (duration > 0L) target = target.coerceAtMost(duration)
-        player.seekTo(target)
-        state = state.copy(positionMillis = target, controlsVisible = true)
+        exoPlayer?.seekTo(target)
+        archivePlayer?.seekTo(target)
+        state = state.copy(positionMillis = archivePlayer?.positionMillis ?: target, controlsVisible = true)
     }
 
     fun openTrackPanel(panel: TrackPanelType) {
@@ -1652,10 +1739,15 @@ class PlayerEngine(
     }
 
     fun selectAudio(option: TrackOption) {
+        archivePlayer?.let {
+            it.selectAudio(option.trackIndex)
+            closeTrackPanel()
+            return
+        }
         val player = exoPlayer ?: return
         val parameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-            .setOverrideForType(TrackSelectionOverride(option.group, option.trackIndex))
+            .setOverrideForType(TrackSelectionOverride(option.group ?: return, option.trackIndex))
             .build()
         player.trackSelectionParameters = parameters
         state = state.copy(trackPanel = null, controlsVisible = true)
@@ -1663,6 +1755,11 @@ class PlayerEngine(
     }
 
     fun selectSubtitle(option: TrackOption?) {
+        archivePlayer?.let {
+            it.selectSubtitle(option?.trackIndex)
+            closeTrackPanel()
+            return
+        }
         val player = exoPlayer ?: return
         val builder = player.trackSelectionParameters.buildUpon()
         if (option == null) {
@@ -1672,7 +1769,7 @@ class PlayerEngine(
         } else {
             builder
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(option.group, option.trackIndex))
+                .setOverrideForType(TrackSelectionOverride(option.group ?: return, option.trackIndex))
         }
         player.trackSelectionParameters = builder.build()
         state = state.copy(trackPanel = null, controlsVisible = true)
@@ -1861,7 +1958,8 @@ class PlayerEngine(
         // con la sua posizione (fine video) e la chiave `arc_…`.
         if (archiveQueue.isNotEmpty()) {
             val next = MoviePlaylist.nextIndex(archiveIndex, archiveQueue.size)
-            saveProgress(completed = true)
+            // LibVLC ha già portato la posizione a fine video: switchArchive
+            // e requestExit salvano una sola volta, con la chiave della voce.
             if (next >= 0) {
                 switchArchive(next)
             } else {

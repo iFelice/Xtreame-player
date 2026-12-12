@@ -160,10 +160,11 @@ app/src/main/java/it/felixvision/tv/
 ├── data/store/                cifrario Keystore AES-GCM, DataStore, archivio credenziali
 ├── data/catalog/              modelli tolleranti, client sequenziale, cache 24h
 ├── data/favorites/            DataStore dei preferiti per server+utente
+├── data/archive/              archivi WebDAV, credenziali, elenchi, foto e letture video con Range
 ├── data/playback/             URL Xtream, redazione credenziali, coda episodi, zapping, formato live, cane da guardia
 ├── data/progress/             archivio avanzamento e regole 30 s / 90% (DataStore)
 ├── data/images/               ImageLoader Coil 3 con client dedicato (max 4, 200 MB) e header copertine
-├── player/                    solo TV: zapping automatico (controller puro) e preferenze del player (zapping, formato live)
+├── player/                    solo TV: zapping, preferenze e descrittore video dell’Archivio WebDAV
 ├── vpn/                       VPN WireGuard: canale cifrato col telefono, relay, parser, archivio, controller
 └── ui/                        tema, controlli TV, QR, cataloghi, player e impostazioni
 ```
@@ -669,9 +670,14 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
 
 ### Player (PR3)
 
+- **LibVLC 3.7.8** (`org.videolan.android:libvlc-all`) è incorporato solo nell'app
+  TV. `PlayerEngine` sceglie `ArchiveVlcPlayer` per `PlaybackSource.Archive` prima di
+  costruire ExoPlayer. Il client WebDAV gestisce autenticazione e letture `Range`;
+  LibVLC riceve un descrittore in sola lettura. Vedi [Archivio WebDAV](../../docs/ARCHIVIO_WEBDAV.md).
 - **Media3 1.9.0** (`media3-exoplayer`, `media3-exoplayer-hls`, `media3-ui`) con
   `org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1`: decodifica di sistema preferita,
   FFmpeg solo come ripiego audio per AC3/EAC3/DTS (`EXTENSION_RENDERER_MODE_ON`).
+  Resta il motore di Live, Replay, Film, Serie, liste M3U e anteprima della Guida TV.
   Rete in `PlayerNetworkConfig`: connessione 20 s, lettura 30 s, redirect anche tra http
   e https, User-Agent di sistema (o quello che chiede la lista, vedi sotto); errori di
   rete, timeout e risposte HTTP 500/502/503/504 ritentati fino a 3 volte (dopo 1, 2 e 4 s),
@@ -698,9 +704,13 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
   estensione da `container_extension`, default `mp4`; credenziali codificate per il
   percorso. Ogni log passa da `StreamUrls.redactStreamUrl` (`***` al posto di utente e
   password): nessun URL con credenziali in log, errori o report.
-- **Schermata** a tutto schermo con `PlayerView` (SurfaceView, `useController = false`) e
-  comandi Compose; schermo sempre acceso; ExoPlayer rilasciato in `onStop` e all'uscita
-  salvando la posizione.
+- **Schermata** a tutto schermo con `PlayerView` (Media3, `useController = false`)
+  o `VLCVideoLayout` (Archivio), entrambi con `TextureView` e gli stessi comandi
+  Compose. In Film, Serie e Archivio la barra non mostra la legenda dei tasti
+  colorati: rosso/verde per lo zoom, blu/giallo per la rotazione e le frecce per
+  lo spostamento restano attivi, come i pulsanti Velocità e Ripristina. Schermo
+  sempre acceso; il motore viene rilasciato in `onStop` e all'uscita, salvando
+  la posizione.
 - **Live**: Su/Giù cambiano canale nella categoria di partenza (circolare) con banner di
   4 s (numero, nome, categoria, logo); OK mostra/nasconde il banner; Sinistra apre la
   lista canali della categoria con focus sul canale in onda; Indietro chiude banner/lista
@@ -930,12 +940,12 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
   Audio/Sottotitoli/Volume/Formato: separata dalla durata (che sta sulla barra di
   avanzamento, sopra) così non si confonde con il minutaggio, e invisibile quando
   la barra è chiusa.
-- **Volume unico dell'app**: il livello 0–15 è uno solo per Live, film, serie e
+- **Volume unico dell'app**: il livello 0–15 è uno solo per Live, film, serie, Archivio e
   mini-player della **Guida TV**, salvato in `fvp_player_volume.preferences_pb`.
   Il mini-player parte dal livello salvato (mai più a palla dopo che è stato
   abbassato) e i **tasti Volume del telecomando** funzionano anche in Guida TV:
   cambiano il livello, lo salvano e l'anteprima lo segue subito.
-  Nel player il pannello del volume si apre con **Su** (film e serie; nel Live le
+  Nel player il pannello del volume si apre con **Su** (film, serie e Archivio; nel Live le
   frecce verticali restano il cambio canale) e **Su/Giù cambiano il livello solo
   finché il focus è sul volume** (radice del player o pulsante "Volume"): appena
   il focus va su un altro comando il pannello si chiude e le frecce tornano ai
@@ -1028,6 +1038,8 @@ simulato e implementazioni finte per cifrario e preferenze:
 | `LiveStallDetectorTest` | cane da guardia del Live con tempo simulato: 5 s con il buffer pronto ma fermo, 25 s in caricamento, azzeramento dopo un segnale o un cambio di stato, mai in pausa, mai senza player o a fine stream, soglie sotto il read timeout di rete |
 | `LiveAutoRestartTest` | tre riavvii silenziosi (immediati, immediati, 1 s) per gli errori di rete, **due riavvii dedicati** per 456/429 (immediato, poi 1,5 s) con budget separato, mai per le altre risposte HTTP o stream malformati, rigenerazione della sorgente dopo due riavvii consecutivi, azzeramento con un nuovo avvio |
 | `MaskedHlsTest` | contenuto che si rivela HLS: `.mp4` e indirizzi senza estensione da riprovare, playlist già dichiarata da lasciare stare, secondo tentativo mai ripetuto, errori di rete e HTTP esclusi, riconoscimento di `.m3u8` con parametri e maiuscole |
+| `PlayerArchiveRoutingTest`, `ArchiveVideoStreamTest` | solo LibVLC per la cartella WebDAV, stop e riapertura, letture e seek, errori e origine delle credenziali |
+| `PlayerControlsBarTest` | comandi e focus, legenda assente nel VOD e presente nel Replay |
 | `PlayerNetworkConfigTest` | valori di rete in un solo posto, sorgente HTTP che li usa, redirect da http a https seguito (dove la sorgente predefinita lo rifiuta), User-Agent invariato, **header della lista sulla richiesta** e 403 senza Referer che diventa 200 con quello della voce |
 | `PlayerLoadControlTest` | valori del buffer in `PlayerNetworkConfig` (50 s minimo e massimo, avvio 2,5 s, ripresa 5 s, tempo prima dei byte) e `DefaultLoadControl` che li usa davvero: nessun buffer all'indietro |
 | `PlayerLoadErrorPolicyTest` | 3 tentativi 1/2/4 s per film, episodi e manifest; **zero** tentativi interni sul Live progressivo (`.ts`), riconosciuto dall'URL, così l'errore arriva subito e la sorgente si ricostruisce da zero |

@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -74,10 +75,10 @@ class WebDavClient(
         when (val result = execute(request, credentials, folderUrl)) {
             is RawResult.Failure -> DavResult.Failure(result.error)
             is RawResult.Success -> result.response.use { response ->
-                val stream = response.body.byteStream()
-                val parsed = DavMultiStatusParser.parse(stream, folderUrl)
+                val folder = response.request.url.toString() // indirizzo effettivo dopo i redirect
+                val parsed = DavMultiStatusParser.parse(response.body.byteStream(), folder)
                     ?: return@use DavResult.Failure(ArchiveError.INVALID_RESPONSE)
-                DavResult.Success(entries = ArchiveFiles.visibleEntries(parsed, folderUrl))
+                DavResult.Success(entries = ArchiveFiles.visibleEntries(parsed, folder))
             }
         }
     }
@@ -108,11 +109,7 @@ class WebDavClient(
         }
     }
 
-    /**
-     * Scarica un file con `GET`. Con [rangeStart] valorizzato chiede
-     * `Range: bytes=<n>-`, che è il modo in cui il player riprende un video da
-     * dove era rimasto.
-     */
+    /** GET con limite di dimensione per le foto. I video usano [openVideo]. */
     suspend fun download(
         url: String,
         credentials: ArchiveCredentials,
@@ -136,6 +133,36 @@ class WebDavClient(
     }
 
     /**
+     * GET in streaming, senza il limite delle foto. L'origine di fiducia viene
+     * dalla configurazione, mai dall'href del file. Il chiamante chiude la risposta.
+     */
+    internal fun openVideo(
+        archive: Archive,
+        video: ArchiveEntry,
+        offset: Long,
+        onCall: (Call) -> Unit,
+    ): Response {
+        if (!archive.enabled || video.kind != ArchiveKind.VIDEO || offset < 0L) {
+            throw ArchiveVideoException(ArchiveError.NOT_ALLOWED)
+        }
+        val request = requestBuilder(video.url)
+            ?.header("Accept-Encoding", "identity")
+            ?.apply { if (offset > 0L) header("Range", "bytes=$offset-") }
+            ?.get()
+            ?.build() ?: throw ArchiveVideoException(ArchiveError.NOT_ALLOWED)
+        val result = execute(request, archive.credentials, archive.url) { call ->
+            // Un film può durare ore: restano i timeout di connessione e di
+            // singola lettura, non i 30 s complessivi di una richiesta WebDAV.
+            call.timeout().clearTimeout()
+            onCall(call)
+        }
+        return when (result) {
+            is RawResult.Success -> result.response
+            is RawResult.Failure -> throw ArchiveVideoException(result.error)
+        }
+    }
+
+    /**
      * Esegue la richiesta seguendo a mano i redirect. Restituisce la risposta
      * solo per 2xx; ogni altro codice diventa un [ArchiveError] con messaggio
      * già leggibile.
@@ -148,6 +175,7 @@ class WebDavClient(
         request: Request,
         credentials: ArchiveCredentials,
         archiveUrl: String,
+        onCall: (Call) -> Unit = {},
     ): RawResult {
         val archiveOrigin = ArchiveAddresses.originOf(archiveUrl)
             ?: return RawResult.Failure(ArchiveError.NOT_ALLOWED)
@@ -163,7 +191,7 @@ class WebDavClient(
                 .header("Authorization", credentials.basicHeader())
                 .build()
             val response = try {
-                client.newCall(authorized).execute()
+                client.newCall(authorized).also(onCall).execute()
             } catch (timeout: InterruptedIOException) {
                 return RawResult.Failure(ArchiveError.TIMEOUT)
             } catch (unknownHost: UnknownHostException) {
@@ -399,12 +427,17 @@ object DavMultiStatusParser {
      * il corpo non è un multi-status leggibile.
      */
     fun parse(stream: InputStream, folderUrl: String): List<ArchiveEntry>? {
-        val base = folderUrl.toHttpUrlOrNull() ?: return null
+        val folder = folderUrl.toHttpUrlOrNull() ?: return null
+        // La radice salvata è senza barra finale. Per gli href relativi è
+        // una cartella: /dav/film + clip.mov deve dare /dav/film/clip.mov.
+        val base = if (folder.encodedPath.endsWith('/')) folder else folder.newBuilder().addPathSegment("").build()
         val rows = runCatching { readResponses(stream) }.getOrNull() ?: return null
         val entries = ArrayList<ArchiveEntry>(rows.size)
         for (row in rows) {
             if (row.href.isBlank()) continue
             val resolved = base.resolve(row.href) ?: continue
+            // Nemmeno una sottocartella può cambiare l'origine delle credenziali.
+            if (resolved.scheme != base.scheme || resolved.host != base.host || resolved.port != base.port) continue
             val name = nameOf(resolved.encodedPath)
             val kind = ArchiveFiles.kindOf(name, row.isCollection) ?: continue
             entries += ArchiveEntry(
@@ -424,6 +457,8 @@ object DavMultiStatusParser {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(stream, null)
+        // Una risposta di login o testo libero non è una cartella vuota.
+        require(parser.nextTag() == XmlPullParser.START_TAG && tagName(parser.name) == "multistatus")
         val rows = ArrayList<Response>()
         var href: String? = null
         var isCollection = false

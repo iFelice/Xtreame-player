@@ -44,7 +44,15 @@ Le icone sono rese a runtime tramite `Icon(painter = painterResource(R.drawable.
 - **Componenti:** `androidx.media3:media3-exoplayer`, `androidx.media3:media3-exoplayer-hls`, `androidx.media3:media3-ui`
 - **Versione:** 1.9.0
 - **Licenza:** Apache License 2.0
-- **Utilizzo:** riproduzione live HLS/TS e VOD del player (PR3), controller disattivato e SurfaceView.
+- **Utilizzo:** Live, Replay, Film, Serie, liste M3U e mini-player della Guida TV.
+
+## LibVLC per Android
+
+- **Origine:** VideoLAN, https://code.videolan.org/videolan/libvlcjni e https://code.videolan.org/videolan/vlc
+- **Artefatto:** `org.videolan.android:libvlc-all:3.7.8` (Maven Central), senza modifiche.
+- **Licenza di libvlcjni:** GNU Lesser General Public License 2.1, testo in `app/src/main/assets/licenses/LibVLC-LGPL-2.1.txt`.
+- **Utilizzo:** motore di riproduzione integrato per i soli video dell'Archivio WebDAV su Android TV.
+- **Distribuzione:** per il codice nativo e i moduli inclusi nell'AAR valgono anche le rispettive licenze. Conservare gli avvisi e rendere disponibili i sorgenti corrispondenti secondo i termini applicabili.
 
 ## Jellyfin Media3 FFmpeg decoder
 

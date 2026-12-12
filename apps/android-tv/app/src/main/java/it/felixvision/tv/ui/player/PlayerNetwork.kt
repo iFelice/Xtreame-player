@@ -6,7 +6,6 @@ import androidx.annotation.OptIn
 import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
-import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -182,25 +181,6 @@ object PlayerNetworkConfig {
                 PlayerLoadErrorPolicy(
                     streamUrl = streamUrl,
                     // `.ts` = flusso progressivo: si riapre da zero, mai a metà.
-                    progressiveLive = isProgressiveLiveUrl(streamUrl),
-                ),
-            )
-
-    /**
-     * Fabbrica delle sorgenti con una **sorgente dati già pronta**: la usa
-     * l'archivio, che manda l'intestazione di autenticazione solo all'host
-     * dell'archivio ([it.felixvision.tv.data.archive.ArchiveHttpDataSource]).
-     * Estrazione, tracce e politica degli errori restano quelle di sempre.
-     */
-    fun mediaSourceFactoryFor(
-        context: Context,
-        streamUrl: String?,
-        dataSourceFactory: DataSource.Factory,
-    ): DefaultMediaSourceFactory =
-        DefaultMediaSourceFactory(DefaultDataSource.Factory(context, dataSourceFactory))
-            .setLoadErrorHandlingPolicy(
-                PlayerLoadErrorPolicy(
-                    streamUrl = streamUrl,
                     progressiveLive = isProgressiveLiveUrl(streamUrl),
                 ),
             )
