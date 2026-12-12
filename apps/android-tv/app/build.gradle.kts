@@ -167,6 +167,9 @@ dependencies {
 
     // Solo i video dell'Archivio WebDAV usano il motore VLC incorporato.
     implementation(libs.libvlc)
+    // LibVLC porta Fragment 1.0.0 tramite legacy-support-v4, ma
+    // registerForActivityResult in MainActivity richiede almeno la 1.3.0.
+    implementation(libs.androidx.fragment)
 
     // VPN di FelixVP: tunnel WireGuard (GoBackend con wireguard-go). Nel tunnel
     // passa solo il traffico di questa app. Il manifest della libreria dichiara

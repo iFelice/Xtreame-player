@@ -21,6 +21,7 @@ libvlc = "3.7.8"
 
 coreKtx = "1.19.1"
 activityCompose = "1.13.0"
+fragment = "1.8.9"
 lifecycle = "2.11.0"
 datastore = "1.2.1"
 
@@ -42,6 +43,7 @@ androidxTestExtJunit = "1.2.1"
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 
