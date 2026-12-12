@@ -5,9 +5,11 @@ package it.felixvision.tv.ui.player
 import androidx.annotation.OptIn
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
+import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,14 +32,18 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -47,6 +53,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import it.felixvision.tv.AppContainer
+import it.felixvision.tv.R
 import it.felixvision.tv.data.channels.MyChannel
 import it.felixvision.tv.data.channels.MyChannelPlayback
 import it.felixvision.tv.data.channels.MyChannels
@@ -71,9 +78,9 @@ private const val ZAPPING_TICK_MILLIS = 500L
 
 /**
  * Schermata player a tutto schermo, in una finestra Dialog sopra la scheda di
- * origine. PlayerView usa una SurfaceView (tipo predefinito) e non mostra i
- * propri controlli: l'interfaccia è disegnata in Compose con [FvpColors] e
- * [UiScale].
+ * origine. PlayerView usa una TextureView per consentire zoom e rotazione
+ * applicati dal Compose layer; i propri controlli restano disattivati e
+ * l'interfaccia è disegnata in Compose con [FvpColors] e [UiScale].
  *
  * Ciclo di vita: ExoPlayer viene rilasciato in onStop e alla chiusura, sempre
  * salvando la posizione. Lo schermo resta acceso per tutta la riproduzione.
@@ -96,6 +103,7 @@ fun PlayerScreen(
         )
     }
     val state = engine.state
+    val videoToolsAvailable = playerVideoToolsAvailable(session.source, state.isReplay)
     val rootFocus = remember { FocusRequester() }
     val audioFocus = remember { FocusRequester() }
     val progressFocus = remember { FocusRequester() }
@@ -113,6 +121,12 @@ fun PlayerScreen(
         }
     }
     var keyTick by remember { mutableStateOf(0) }
+    var videoTransform by remember(session.id, state.currentTitle, state.isReplay) {
+        mutableStateOf(PlayerVideoTransform())
+    }
+    var videoViewportSize by remember(session.id) { mutableStateOf(IntSize.Zero) }
+    var videoContentSize by remember(session.id) { mutableStateOf(IntSize.Zero) }
+    val videoPanStepPx = with(LocalDensity.current) { scale.dp(72f).toPx() }
     var seekDirection by remember { mutableStateOf(0) }
     var seekStartedAt by remember { mutableStateOf(0L) }
     var lastSeekAt by remember { mutableStateOf(0L) }
@@ -321,6 +335,58 @@ fun PlayerScreen(
         seekFeedback = SeekAccumulator.next(seekFeedback, direction, step, now)
     }
 
+    fun transformVideo(action: PlayerVideoAction) {
+        if (!videoToolsAvailable) return
+        val contentWidth = videoContentSize.width.toFloat()
+        val contentHeight = videoContentSize.height.toFloat()
+        val viewportWidth = videoViewportSize.width.toFloat()
+        val viewportHeight = videoViewportSize.height.toFloat()
+        videoTransform = when (action) {
+            PlayerVideoAction.ZOOM_IN -> videoTransform.zoomBy(
+                factor = 1.25f,
+                contentWidth = contentWidth,
+                contentHeight = contentHeight,
+                viewportWidth = viewportWidth,
+                viewportHeight = viewportHeight,
+            )
+            PlayerVideoAction.ZOOM_OUT -> videoTransform.zoomBy(
+                factor = 0.8f,
+                contentWidth = contentWidth,
+                contentHeight = contentHeight,
+                viewportWidth = viewportWidth,
+                viewportHeight = viewportHeight,
+            )
+            PlayerVideoAction.ROTATE_CLOCKWISE -> videoTransform.rotateBy(
+                degrees = 90,
+                contentWidth = contentWidth,
+                contentHeight = contentHeight,
+                viewportWidth = viewportWidth,
+                viewportHeight = viewportHeight,
+            )
+            PlayerVideoAction.ROTATE_COUNTERCLOCKWISE -> videoTransform.rotateBy(
+                degrees = -90,
+                contentWidth = contentWidth,
+                contentHeight = contentHeight,
+                viewportWidth = viewportWidth,
+                viewportHeight = viewportHeight,
+            )
+        }
+        engine.showControls()
+    }
+
+    fun panVideo(deltaX: Float, deltaY: Float) {
+        if (!videoToolsAvailable) return
+        videoTransform = videoTransform.panBy(
+            deltaX = deltaX,
+            deltaY = deltaY,
+            contentWidth = videoContentSize.width.toFloat(),
+            contentHeight = videoContentSize.height.toFloat(),
+            viewportWidth = videoViewportSize.width.toFloat(),
+            viewportHeight = videoViewportSize.height.toFloat(),
+        )
+        engine.showControls()
+    }
+
     // L'etichetta dei salti sparisce 1,5 s dopo l'ultima pressione.
     LaunchedEffect(seekFeedback) {
         val shown = seekFeedback ?: return@LaunchedEffect
@@ -414,6 +480,20 @@ fun PlayerScreen(
                 // di ogni altro gestore, così il tasto non fa altro.
                 .playerZappingKeys(zapping)
                 .onPreviewKeyEvent { event ->
+                    val native = event.nativeKeyEvent
+                    val videoAction = if (videoToolsAvailable && !state.hasModalOverlay) {
+                        playerVideoActionForKeyCode(native.keyCode)
+                    } else {
+                        null
+                    }
+                    if (videoAction != null) {
+                        if (event.type == KeyEventType.KeyDown) {
+                            keyTick++
+                            engine.noteUserInput()
+                            if (native.repeatCount == 0) transformVideo(videoAction)
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                     // Con il focus su "Zapping", Su/Giù cambiano canale senza
                     // spostarlo; OK resta al pulsante che avvia lo zapping.
                     // Gli altri tasti non OK tornano al player come prima.
@@ -470,7 +550,6 @@ fun PlayerScreen(
                             }
                         }
                     }
-                    val native = event.nativeKeyEvent
                     if (session.source is PlaybackSource.Live && !state.isReplay && !state.hasModalOverlay) {
                         if (engine.onChannelNumberKey(
                                 keyCode = native.keyCode,
@@ -531,6 +610,27 @@ fun PlayerScreen(
                             // Focus dentro la barra comandi: le frecce servono ai pulsanti.
                             if (state.controlsVisible && !rootFocused) {
                                 return@onPreviewKeyEvent false
+                            }
+                            if (videoToolsAvailable && videoTransform.isZoomed) {
+                                when (event.key) {
+                                    Key.DirectionUp -> {
+                                        panVideo(0f, videoPanStepPx)
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    Key.DirectionDown -> {
+                                        panVideo(0f, -videoPanStepPx)
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    Key.DirectionLeft -> {
+                                        panVideo(videoPanStepPx, 0f)
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    Key.DirectionRight -> {
+                                        panVideo(-videoPanStepPx, 0f)
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    else -> Unit
+                                }
                             }
                             when (event.key) {
                                 Key.DirectionCenter, Key.Enter -> {
@@ -691,15 +791,23 @@ fun PlayerScreen(
             // riquadro cambia solo per grandezza, con "16:9" e "4:3" che
             // impongono il rapporto e con gli altri due modi che occupano tutto.
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .onSizeChanged { videoViewportSize = it },
                 contentAlignment = Alignment.Center,
             ) {
                 if (currentPlayer != null) {
                     val aspectRatio = VideoFormatLayout.aspectRatioFor(state.videoFormat)
+                    val surfaceModifier = if (aspectRatio == null) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier.aspectRatio(aspectRatio)
+                    }
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                // Nessun controller Media3: i comandi sono in Compose.
+                            (LayoutInflater.from(ctx).inflate(R.layout.player_video_texture_view, null, false) as PlayerView).apply {
+                                // TextureView è trasformabile da Compose; i controlli restano in Compose.
                                 useController = false
                                 keepScreenOn = true
                             }
@@ -709,11 +817,21 @@ fun PlayerScreen(
                             view.resizeMode = VideoFormatLayout.resizeModeFor(state.videoFormat)
                         },
                         onRelease = { view -> view.player = null },
-                        modifier = if (aspectRatio == null) {
-                            Modifier.fillMaxSize()
-                        } else {
-                            Modifier.aspectRatio(aspectRatio)
-                        },
+                        modifier = surfaceModifier
+                            .onSizeChanged { videoContentSize = it }
+                            .graphicsLayer {
+                                val fitScale = videoTransform.rotationFitScale(
+                                    contentWidth = videoContentSize.width.toFloat(),
+                                    contentHeight = videoContentSize.height.toFloat(),
+                                    viewportWidth = videoViewportSize.width.toFloat(),
+                                    viewportHeight = videoViewportSize.height.toFloat(),
+                                )
+                                scaleX = videoTransform.zoom * fitScale
+                                scaleY = videoTransform.zoom * fitScale
+                                rotationZ = videoTransform.rotationDegrees.toFloat()
+                                translationX = videoTransform.translationX
+                                translationY = videoTransform.translationY
+                            },
                     )
                 }
             }
@@ -762,6 +880,12 @@ fun PlayerScreen(
                     onVolume = { engine.openVolumePanel() },
                     onVolumeFocusChanged = { volumeButtonFocused = it },
                     onFormat = { engine.openFormatPanel() },
+                    videoTransform = videoTransform,
+                    onPlaybackSpeed = engine::cyclePlaybackSpeed,
+                    onResetVideoTransform = {
+                        videoTransform = videoTransform.reset()
+                        engine.showControls()
+                    },
                     modifier = Modifier.align(Alignment.BottomCenter),
                     audioFormatLabel = state.audioFormatLabel,
                     ffmpegActive = state.ffmpegActive,

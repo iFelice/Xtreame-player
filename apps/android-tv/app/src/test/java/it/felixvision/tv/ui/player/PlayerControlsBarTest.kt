@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -35,6 +36,8 @@ class PlayerControlsBarTest {
     @Test
     fun `progress toggles seeks and navigates to audio and play state`() {
         var toggleCalls = 0
+        var speedCalls = 0
+        var resetCalls = 0
         val seekCalls = mutableListOf<Int>()
         var positionMillis by mutableStateOf(0L)
 
@@ -57,10 +60,16 @@ class PlayerControlsBarTest {
                     onSubtitles = {},
                     onVolume = {},
                     onFormat = {},
+                    videoTransform = PlayerVideoTransform(zoom = 1.25f),
+                    onPlaybackSpeed = { speedCalls++ },
+                    onResetVideoTransform = { resetCalls++ },
                 )
             }
         }
         rule.waitForIdle()
+        rule.onNodeWithTag("player_command_guide").assertExists()
+        rule.onNodeWithTag("player_speed_button").assertTextEquals("Velocità 1×")
+        rule.onNodeWithTag("player_video_transform_reset").assertExists()
 
         // L'ora sta in basso a destra, non accanto al titolo: così non si
         // confonde con il minutaggio della riproduzione.
@@ -111,5 +120,12 @@ class PlayerControlsBarTest {
         rule.waitForIdle()
         progress.assertIsFocused()
         rule.onNodeWithTag("player_progress_knob").assertExists()
+
+        rule.onNodeWithTag("player_speed_button").performClick()
+        rule.onNodeWithTag("player_video_transform_reset").performClick()
+        rule.runOnIdle {
+            assertEquals(1, speedCalls)
+            assertEquals(1, resetCalls)
+        }
     }
 }
