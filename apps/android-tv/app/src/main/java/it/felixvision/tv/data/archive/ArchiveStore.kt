@@ -84,8 +84,11 @@ object Archives {
     fun label(index: Int): String = "${ArchiveIds.LABEL_PREFIX}${index + 1}"
 }
 
-/** Preferenze non sensibili dell'archivio (archivio usato, intervallo foto). */
+/** Preferenze non sensibili dell'archivio. */
 interface ArchiveSettings {
+
+    /** Unica scelta di visualizzazione per tutti gli archivi della TV. */
+    var gridView: Boolean
 
     /** Archivio aperto l'ultima volta dalla voce di menu, `null` se nessuno. */
     suspend fun lastUsed(): String?
@@ -354,6 +357,10 @@ class ArchiveRepository(
 ) {
 
     val revision: StateFlow<Long> get() = store.revision
+
+    var gridView: Boolean
+        get() = settings.gridView
+        set(value) { settings.gridView = value }
 
     suspend fun archives(): List<Archive> = store.load()
 

@@ -1,7 +1,6 @@
 package it.felixvision.tv.ui.player
 
 import android.view.KeyEvent as AndroidKeyEvent
-import java.util.Locale
 import kotlin.math.abs
 
 /** Trasformazioni applicate al riquadro video, senza modificare la sorgente. */
@@ -14,9 +13,6 @@ data class PlayerVideoTransform(
     val isZoomed: Boolean get() = zoom > MIN_ZOOM + EPSILON
     val isTransformed: Boolean
         get() = isZoomed || rotationDegrees != 0 || abs(translationX) > EPSILON || abs(translationY) > EPSILON
-
-    val zoomLabel: String
-        get() = "${String.format(Locale.ROOT, "%.2f", zoom).trimEnd('0').trimEnd('.').replace('.', ',')}×"
 
     fun zoomBy(
         factor: Float,
@@ -115,9 +111,8 @@ enum class PlayerVideoAction {
     ROTATE_COUNTERCLOCKWISE,
 }
 
-/** Gli strumenti video non si applicano alla diretta, salvo quando è in modalità replay. */
-fun playerVideoToolsAvailable(source: PlaybackSource, isReplay: Boolean): Boolean =
-    source !is PlaybackSource.Live || isReplay
+/** Unico percorso con superficie trasformabile e comandi avanzati: il VLC dell'Archivio. */
+fun playerVideoToolsAvailable(source: PlaybackSource): Boolean = source is PlaybackSource.Archive
 
 /** Tasti coerenti con il visualizzatore foto: colori e, ove disponibili, R/Q e +/−. */
 fun playerVideoActionForKeyCode(keyCode: Int): PlayerVideoAction? = when (keyCode) {

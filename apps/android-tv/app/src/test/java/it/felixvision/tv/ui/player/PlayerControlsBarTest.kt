@@ -1,12 +1,15 @@
 package it.felixvision.tv.ui.player
 
+import android.view.SurfaceView
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -18,7 +21,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.felixvision.tv.ui.archive.ARCHIVE_LEGEND_TAG
 import it.felixvision.tv.ui.components.UiScale
 import it.felixvision.tv.ui.theme.FvpTheme
 import org.junit.Assert.assertEquals
@@ -36,6 +41,16 @@ class PlayerControlsBarTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun `fullscreen Media3 usa la SurfaceView predefinita senza controller`() {
+        rule.runOnUiThread {
+            val view = media3PlayerView(rule.activity)
+            assertTrue(view.videoSurfaceView is SurfaceView)
+            assertTrue(!view.useController)
+        }
+    }
+
+    @Test
     fun `progress toggles seeks and navigates to audio and play state`() {
         var toggleCalls = 0
         var speedCalls = 0
@@ -43,6 +58,9 @@ class PlayerControlsBarTest {
         val seekCalls = mutableListOf<Int>()
         var positionMillis by mutableStateOf(0L)
         var isReplay by mutableStateOf(false)
+        var archive by mutableStateOf(false)
+        var width by mutableStateOf(960)
+        var scale by mutableStateOf(UiScale(1f))
 
         rule.setContent {
             val progressFocus = remember { FocusRequester() }
@@ -54,12 +72,15 @@ class PlayerControlsBarTest {
             FvpTheme {
                 PlayerControlsBar(
                     state = PlayerUiState(
+                        currentTitle = "clip.mp4",
+                        speedTenths = 29,
+                        volumeLevel = 15,
                         isPlaying = true,
                         isReplay = isReplay,
                         positionMillis = positionMillis,
                         durationMillis = 120_000L,
                     ),
-                    scale = UiScale(1f),
+                    scale = scale,
                     audioFocusRequester = audioFocus,
                     progressFocusRequester = progressFocus,
                     onTogglePlay = { toggleCalls++ },
@@ -68,7 +89,8 @@ class PlayerControlsBarTest {
                     onSubtitles = {},
                     onVolume = {},
                     onFormat = {},
-                    videoTransform = PlayerVideoTransform(zoom = 1.25f),
+                    modifier = Modifier.width(width.dp),
+                    videoTransform = if (archive) PlayerVideoTransform(zoom = 1.25f) else null,
                     onPlaybackSpeed = { speedCalls++ },
                     onResetVideoTransform = { resetCalls++ },
                 )
@@ -77,8 +99,11 @@ class PlayerControlsBarTest {
         rule.waitForIdle()
         rule.onNodeWithTag("player_command_guide").assertDoesNotExist()
         rule.onNodeWithText("Rosso/verde", substring = true).assertDoesNotExist()
-        rule.onNodeWithTag("player_speed_button").assertTextEquals("Velocità 1×")
-        rule.onNodeWithTag("player_video_transform_reset").assertExists()
+        rule.onNodeWithText("clip.mp4").assertExists()
+        rule.onNodeWithTag(ARCHIVE_LEGEND_TAG).assertDoesNotExist()
+        rule.onNodeWithTag("player_format_button").assertExists()
+        rule.onNodeWithTag("player_speed_button").assertDoesNotExist()
+        rule.onNodeWithTag("player_video_transform_reset").assertDoesNotExist()
 
         // L'ora sta in basso a destra, non accanto al titolo: così non si
         // confonde con il minutaggio della riproduzione.
@@ -130,6 +155,27 @@ class PlayerControlsBarTest {
         progress.assertIsFocused()
         rule.onNodeWithTag("player_progress_knob").assertExists()
 
+        rule.runOnIdle { archive = true }
+        rule.onNodeWithText("clip.mp4").assertDoesNotExist()
+        rule.onNodeWithTag("player_speed_button").assertTextEquals("Velocità 2,9×")
+        rule.onNodeWithTag("player_video_transform_reset").assertExists()
+        // Verifica la riga più affollata (percentuali e soglia testi reali),
+        // non solo lo spazio extra disponibile sull'emulatore da 1920 dp.
+        for ((screenWidth, design) in listOf(960 to 1f, 960 to 0.9f, 800 to 0.8f)) {
+            for (factor in listOf(1f, 0.85f, 0.7f)) {
+                rule.runOnIdle {
+                    width = screenWidth
+                    scale = UiScale(design * factor, design)
+                }
+                fun bounds(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                val speed = bounds("player_speed_button")
+                val guide = bounds(ARCHIVE_LEGEND_TAG)
+                val reset = bounds("player_video_transform_reset")
+                assertTrue(guide.left >= speed.right && guide.right <= reset.left)
+                assertTrue(reset.width > 50f && reset.right <= bounds("player_controls_bar").right)
+                assertTrue(bounds("player_controls_clock").bottom <= speed.top)
+            }
+        }
         rule.onNodeWithTag("player_speed_button")
             .performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle { assertEquals(1, speedCalls) }
@@ -137,8 +183,14 @@ class PlayerControlsBarTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         rule.runOnIdle { assertEquals(1, resetCalls) }
 
-        // Nel Replay dei canali Live la legenda resta invariata.
-        rule.runOnIdle { isReplay = true }
-        rule.onNodeWithTag("player_command_guide").assertExists()
+        rule.runOnIdle {
+            archive = false
+            isReplay = true
+        }
+        rule.onNodeWithTag("player_format_button").assertExists()
+        rule.onNodeWithTag("player_command_guide").assertDoesNotExist()
+        rule.onNodeWithTag(ARCHIVE_LEGEND_TAG).assertDoesNotExist()
+        rule.onNodeWithTag("player_speed_button").assertDoesNotExist()
+        rule.onNodeWithTag("player_video_transform_reset").assertDoesNotExist()
     }
 }

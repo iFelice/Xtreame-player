@@ -4,6 +4,7 @@ package it.felixvision.tv.ui.player
 
 import androidx.annotation.OptIn
 import androidx.media3.common.TrackGroup
+import it.felixvision.tv.data.archive.ArchiveEntry
 import it.felixvision.tv.data.epg.EpgProgram
 import it.felixvision.tv.data.catalog.Category
 import it.felixvision.tv.data.catalog.LiveStream
@@ -81,7 +82,7 @@ sealed interface PlaybackSource {
         val archiveId: String,
         val archiveName: String,
         val folderUrl: String,
-        val videos: List<it.felixvision.tv.data.archive.ArchiveEntry>,
+        val videos: List<ArchiveEntry>,
         val startIndex: Int = 0,
     ) : PlaybackSource {
         override fun toString(): String =
@@ -122,7 +123,25 @@ data class PlayerSession(
 data class PlayerExitInfo(
     val lastLiveChannelId: String? = null,
     val lastEpisodeId: String? = null,
+    /** La coda dei video e la cartella mista hanno indici diversi. */
+    val lastArchiveVideo: ArchiveEntry? = null,
 )
+
+/** Un solo avvio per voce, anche se VLC riparte dopo una pausa o un buffering. */
+internal class ArchiveVideoHistory {
+    var lastViewed: ArchiveEntry? = null
+        private set
+    private var awaitingStart = true
+
+    fun onFileChange() { awaitingStart = true }
+
+    fun onPlayback(video: ArchiveEntry?, playing: Boolean): Boolean {
+        if (!playing || video == null || !awaitingStart) return false
+        lastViewed = video
+        awaitingStart = false
+        return true
+    }
+}
 
 enum class TrackPanelType {
     AUDIO,
@@ -197,8 +216,11 @@ data class PlayerUiState(
     val isReplay: Boolean = false,
     /** Formato dello schermo in vigore: nel Live è quello del canale in onda. */
     val videoFormat: VideoFormat = VideoFormat.FIT,
-    /** Velocità di riproduzione per VOD e replay; la diretta normale resta a 1×. */
-    val playbackSpeed: Float = 1f,
+    /** Solo Archivio: la velocità confermata sopravvive al cambio di file nella coda. */
+    val speedTenths: Int = PlaybackSpeed.NORMAL,
+    val speedPanel: SpeedPanel? = null,
+    /** Titolo e comandi automatici della prima partenza, distinti dalla barra richiamata con Giù. */
+    val archiveIntroVisible: Boolean = false,
     /** Vero mentre è aperto il pannello del formato dello schermo. */
     val formatPanelVisible: Boolean = false,
     /**
@@ -216,6 +238,7 @@ data class PlayerUiState(
 
     val hasModalOverlay: Boolean
         get() = trackPanel != null ||
+            speedPanel != null ||
             formatPanelVisible ||
             channelListVisible ||
             epgVisible ||

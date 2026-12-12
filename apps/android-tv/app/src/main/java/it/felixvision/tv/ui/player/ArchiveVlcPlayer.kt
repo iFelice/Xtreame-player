@@ -49,7 +49,8 @@ internal class ArchiveVlcPlayer(
     private var released = false
     private var started = false
     private var volume = 100
-    private var playbackSpeed = 1f
+    var playbackSpeed = 1f
+        private set
 
     var positionMillis = 0L
         private set
@@ -274,7 +275,7 @@ internal class ArchiveVlcPlayer(
         lifetime?.cancel()
     }
 
-    /** TextureView permette di applicare le stesse trasformazioni Compose dei film. */
+    /** Solo Archivio: la TextureView permette le trasformazioni Compose sul video. */
     @Composable
     fun Video(format: VideoFormat, modifier: Modifier = Modifier) {
         val native = player ?: return

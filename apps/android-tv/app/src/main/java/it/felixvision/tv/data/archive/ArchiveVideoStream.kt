@@ -20,7 +20,11 @@ internal class ArchiveVideoStream(
     private val client: WebDavClient,
     private val archive: Archive,
     private val video: ArchiveEntry,
+    private val preview: Boolean = false,
 ) : Closeable {
+    // Solo il fotogramma della griglia ha un budget, anche se il NAS ignora Range.
+    private var previewRequestsLeft = 12
+    private var previewBytesLeft = 2 * 1024 * 1024
     @Volatile private var cancelled = false
     @Volatile private var call: Call? = null
     private var response: Response? = null
@@ -38,9 +42,15 @@ internal class ArchiveVideoStream(
         response?.close()
         response = null
         if (cancelled) throw IOException("Lettura interrotta")
-        val next = client.openVideo(archive, video, offset) {
+        val onCall: (Call) -> Unit = {
             call = it
             if (cancelled) it.cancel()
+        }
+        val next = if (preview) {
+            if (previewRequestsLeft-- <= 0 || previewBytesLeft <= 0) throw IOException("Limite anteprima")
+            client.openPreview(archive, video, offset, onCall)
+        } else {
+            client.openVideo(archive, video, offset, onCall)
         }
         response = next
         rangeEnd = -1L
@@ -68,12 +78,16 @@ internal class ArchiveVideoStream(
         if (size < 0L) size = length.takeIf { it > 0L } ?: video.sizeBytes?.takeIf { it > 0L } ?: -1L
         // Alcuni NAS ignorano Range e restituiscono 200 dall'inizio. Non dare
         // al decoder i byte iniziali al posto di quelli richiesti.
-        if (next.code == 200 && offset > 0L) next.body.source().skip(offset)
+        if (next.code == 200 && offset > 0L) {
+            // Mai scorrere un intero film solo per ricavarne l'icona.
+            if (preview) invalidResponse()
+            next.body.source().skip(offset)
+        }
         position = offset
     }
 
     /** Il descrittore Android richiede il blocco completo, tranne a fine file. */
-    fun readAt(offset: Long, count: Int, target: ByteArray): Int {
+    fun readAt(offset: Long, count: Int, target: ByteArray, targetOffset: Int = 0): Int {
         if (cancelled) throw IOException("Lettura interrotta")
         if (size >= 0L && offset >= size) return 0
         if (offset != position) openAt(offset)
@@ -84,13 +98,15 @@ internal class ArchiveVideoStream(
             var wanted = (count - copied).toLong()
             if (size >= 0L) wanted = minOf(wanted, size - position)
             if (rangeEnd >= 0L) wanted = minOf(wanted, rangeEnd + 1L - position)
+            if (preview && wanted > previewBytesLeft) throw IOException("Limite anteprima")
             val body = response?.body ?: invalidResponse()
-            val read = body.source().read(target, copied, wanted.toInt())
+            val read = body.source().read(target, targetOffset + copied, wanted.toInt())
             if (read < 0) {
                 if (position < size || position <= rangeEnd) invalidResponse()
                 break
             }
             copied += read
+            if (preview) previewBytesLeft -= read
             position += read
         }
         return copied

@@ -4,10 +4,10 @@ import android.content.Context
 
 /**
  * Preferenze dell'archivio che non sono segreti: l'archivio aperto l'ultima
- * volta e l'intervallo della presentazione automatica delle foto.
+ * volta, la vista lista/griglia e l'intervallo della presentazione automatica.
  *
  * SharedPreferences, non DataStore: la lettura sincrona serve al primo
- * fotogramma della voce di menu e i valori sono due stringhe piccole.
+ * fotogramma della voce di menu.
  *
  * Il nome dell'archivio, l'indirizzo e le credenziali **non** stanno qui: sono
  * nel blob cifrato ([EncryptedArchiveStore]).
@@ -19,6 +19,10 @@ class SharedPreferencesArchiveSettings(
 
     private val preferences = context.applicationContext
         .getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+
+    override var gridView: Boolean
+        get() = runCatching { preferences.getBoolean(KEY_GRID_VIEW, false) }.getOrDefault(false)
+        set(value) { preferences.edit().putBoolean(KEY_GRID_VIEW, value).apply() }
 
     override suspend fun lastUsed(): String? =
         runCatching { preferences.getString(KEY_LAST_USED, null) }.getOrNull()
@@ -43,6 +47,8 @@ class SharedPreferencesArchiveSettings(
 
         /** Nome del file: `fvp_archive`. */
         const val PREFERENCES_NAME = "fvp_archive"
+
+        const val KEY_GRID_VIEW = "grid_view"
 
         const val KEY_LAST_USED = "last_used_archive"
 

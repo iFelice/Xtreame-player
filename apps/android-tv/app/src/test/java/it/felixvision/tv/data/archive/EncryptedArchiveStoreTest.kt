@@ -48,6 +48,7 @@ class EncryptedArchiveStoreTest {
     }
 
     private class InMemorySettings : ArchiveSettings {
+        override var gridView = false
         var lastUsed: String? = null
         var seconds: Int = ArchiveSlideshow.DEFAULT_SECONDS
         override suspend fun lastUsed(): String? = lastUsed

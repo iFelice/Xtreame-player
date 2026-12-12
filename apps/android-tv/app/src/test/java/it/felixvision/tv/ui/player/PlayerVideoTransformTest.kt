@@ -2,6 +2,8 @@ package it.felixvision.tv.ui.player
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.felixvision.tv.data.catalog.VodStream
+import it.felixvision.tv.data.playback.SeriesPlayback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,11 +33,6 @@ class PlayerVideoTransformTest {
         assertEquals(0f, transform.translationX, 0.001f)
         assertEquals(0f, transform.translationY, 0.001f)
         assertFalse(transform.isZoomed)
-    }
-
-    @Test
-    fun `l etichetta dello zoom usa la virgola decimale italiana`() {
-        assertEquals("1,25×", PlayerVideoTransform(zoom = 1.25f).zoomLabel)
     }
 
     @Test
@@ -77,16 +74,20 @@ class PlayerVideoTransformTest {
     }
 
     @Test
-    fun `gli strumenti sono disattivati nella diretta e attivi nel replay`() {
+    fun `strumenti solo Archivio mai per i canali anche in Replay film M3U o serie`() {
         val live = PlaybackSource.Live(
             channels = emptyList(),
             startIndex = 0,
             categoryId = null,
             categoryName = null,
         )
-        assertFalse(playerVideoToolsAvailable(live, isReplay = false))
-        assertTrue(playerVideoToolsAvailable(live, isReplay = true))
-        assertTrue(playerVideoToolsAvailable(PlaybackSource.Archive("arc", "Archivio", "/", emptyList()), isReplay = false))
+        val movie = PlaybackSource.Movie(VodStream(), null, "Film")
+        val series = PlaybackSource.Series(SeriesPlayback("1", "Serie", null, emptyList(), 0))
+        assertFalse(playerVideoToolsAvailable(live))
+        assertFalse(playerVideoToolsAvailable(movie))
+        assertFalse(playerVideoToolsAvailable(movie.copy(directUrl = "https://esempio.test/video.mp4")))
+        assertFalse(playerVideoToolsAvailable(series))
+        assertTrue(playerVideoToolsAvailable(PlaybackSource.Archive("arc", "Archivio", "/", emptyList())))
     }
 
     @Test

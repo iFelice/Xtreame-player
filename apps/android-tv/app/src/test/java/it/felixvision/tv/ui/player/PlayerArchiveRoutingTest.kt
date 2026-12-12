@@ -88,6 +88,74 @@ class PlayerArchiveRoutingTest {
     }
 
     @Test
+    fun `la velocita confermata segue la coda ma non una nuova sessione`() {
+        withPlayer(archive) { engine ->
+            assertFalse(engine.state.archiveIntroVisible) // il file sta caricando
+            assertEquals(10, engine.state.speedTenths)
+            engine.showControls()
+            engine.openSpeedPanel()
+            assertEquals(SpeedPanel.PRESETS, engine.state.speedPanel)
+            assertTrue(engine.state.hasModalOverlay)
+            engine.confirmSpeed(7)
+            assertNull(engine.state.speedPanel)
+            assertEquals(0.7f, checkNotNull(engine.archivePlayer).playbackSpeed, 0.001f)
+
+            engine.openSpeedPanel()
+            engine.customizeSpeed()
+            engine.previewSpeed(16)
+            assertEquals(1.6f, checkNotNull(engine.archivePlayer).playbackSpeed, 0.001f)
+            assertEquals(7, engine.state.speedTenths)
+            engine.backFromSpeedPanel()
+            assertEquals(SpeedPanel.PRESETS, engine.state.speedPanel)
+            assertEquals(0.7f, checkNotNull(engine.archivePlayer).playbackSpeed, 0.001f)
+            engine.customizeSpeed()
+            engine.confirmSpeed(13)
+            assertFalse(engine.state.hasModalOverlay)
+            assertTrue(engine.state.controlsVisible)
+            engine.nextArchive()
+            assertEquals(13, engine.state.speedTenths)
+            assertEquals(1.3f, checkNotNull(engine.archivePlayer).playbackSpeed, 0.001f)
+            assertFalse(engine.state.archiveIntroVisible)
+            assertFalse(engine.state.controlsVisible)
+        }
+        withPlayer(archive) { engine ->
+            assertEquals(1f, checkNotNull(engine.archivePlayer).playbackSpeed, 0.001f)
+        }
+    }
+
+    @Test
+    fun `l anteprima non confermata non si trasferisce a un nuovo player`() = withPlayer(archive) { engine ->
+        engine.showControls()
+        engine.openSpeedPanel()
+        engine.customizeSpeed()
+        engine.previewSpeed(21)
+        engine.onHostStop()
+        engine.onHostStart()
+        assertNull(engine.state.speedPanel)
+        assertEquals(10, engine.state.speedTenths)
+        assertEquals(1f, checkNotNull(engine.archivePlayer).playbackSpeed, 0.001f)
+    }
+
+    @Test
+    fun `primo Playing per file senza nuovi titoli su pausa o buffering`() {
+        val history = ArchiveVideoHistory()
+        assertFalse(history.onPlayback(videos[0], playing = false))
+        assertNull(history.lastViewed)
+        assertTrue(history.onPlayback(videos[0], playing = true))
+        assertFalse(history.onPlayback(videos[0], playing = true))
+        assertFalse(history.onPlayback(videos[0], playing = false))
+        assertFalse(history.onPlayback(videos[0], playing = true))
+        history.onFileChange()
+        assertFalse(history.onPlayback(videos[1], playing = false))
+        assertEquals(videos[0], history.lastViewed)
+        assertTrue(history.onPlayback(videos[1], playing = true))
+        assertEquals(videos[1], history.lastViewed)
+        history.onFileChange()
+        assertTrue(history.onPlayback(videos[0], playing = true))
+        assertEquals(videos[0], history.lastViewed)
+    }
+
+    @Test
     fun `nessun ripiego su Media3 in assenza dell'archivio giusto`() {
         for (config in listOf(null, archive.copy(id = "altro"))) {
             withPlayer(config) { engine ->

@@ -704,13 +704,13 @@ server Xtream raggiunti con indirizzo privato non risponderebbero.
   estensione da `container_extension`, default `mp4`; credenziali codificate per il
   percorso. Ogni log passa da `StreamUrls.redactStreamUrl` (`***` al posto di utente e
   password): nessun URL con credenziali in log, errori o report.
-- **Schermata** a tutto schermo con `PlayerView` (Media3, `useController = false`)
-  o `VLCVideoLayout` (Archivio), entrambi con `TextureView` e gli stessi comandi
-  Compose. In Film, Serie e Archivio la barra non mostra la legenda dei tasti
-  colorati: rosso/verde per lo zoom, blu/giallo per la rotazione e le frecce per
-  lo spostamento restano attivi, come i pulsanti Velocità e Ripristina. Schermo
-  sempre acceso; il motore viene rilasciato in `onStop` e all'uscita, salvando
-  la posizione.
+- **Schermata** a tutto schermo: Media3 usa la `SurfaceView` predefinita di
+  `PlayerView` (`useController = false`) come nella Guida TV, anche per Replay,
+  Film e Serie, sia M3U sia Xtream. Il menu Formato conserva Originale, Zoom
+  (ritaglio), 16:9 e 4:3. Solo l'[Archivio WebDAV](../../docs/ARCHIVIO_WEBDAV.md)
+  usa `VLCVideoLayout` con `TextureView` trasformabile, zoom progressivo,
+  rotazione, spostamento, Velocità e Ripristina. Schermo sempre acceso; il
+  motore viene rilasciato in `onStop` e all'uscita, salvando la posizione.
 - **Live**: Su/Giù cambiano canale nella categoria di partenza (circolare) con banner di
   4 s (numero, nome, categoria, logo); OK mostra/nasconde il banner; Sinistra apre la
   lista canali della categoria con focus sul canale in onda; Indietro chiude banner/lista

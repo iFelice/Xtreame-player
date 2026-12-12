@@ -13,7 +13,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -125,6 +124,7 @@ class PlayerEngine(
      * si passa al successivo. Dopo l'ultimo si torna all'elenco.
      */
     private val archiveSource: PlaybackSource.Archive? = source as? PlaybackSource.Archive
+    private val archiveHistory = ArchiveVideoHistory()
     private val archiveQueue: List<ArchiveEntry> = archiveSource?.videos.orEmpty()
     private var archiveIndex: Int = archiveSource?.startIndex
         ?.coerceIn(0, (archiveQueue.size - 1).coerceAtLeast(0))
@@ -608,6 +608,7 @@ class PlayerEngine(
         val exitInfo = PlayerExitInfo(
             lastLiveChannelId = currentLiveChannel()?.streamId,
             lastEpisodeId = currentEpisode()?.episode?.id,
+            lastArchiveVideo = archiveHistory.lastViewed ?: archiveQueue.getOrNull(archiveSource?.startIndex ?: 0),
         )
         val contentKey = progressKey()
         val position = playerPosition()
@@ -671,8 +672,6 @@ class PlayerEngine(
             // più a metà visione (vedi PlayerNetworkConfig.loadControl).
             .setLoadControl(PlayerNetworkConfig.loadControl())
             .build()
-        val initialPlaybackSpeed = if (isLiveSource && replayProgram == null) 1f else state.playbackSpeed
-        newPlayer.setPlaybackParameters(PlaybackParameters(initialPlaybackSpeed))
         newPlayer.addListener(playerListener)
         newPlayer.addAnalyticsListener(analyticsListener)
         // Live diretto: a fine stream si riparte dal bordo del live invece di
@@ -705,7 +704,6 @@ class PlayerEngine(
             isBuffering = true,
             currentTitle = replayProgram?.title ?: titleForCurrent(),
             isReplay = replayProgram != null,
-            playbackSpeed = initialPlaybackSpeed,
             durationMillis = if (replayProgram != null) replayDurationMillis else 0L,
             positionMillis = if (replayProgram != null) replayBaseMillis else 0L,
             currentChannelIndex = liveIndex,
@@ -762,14 +760,19 @@ class PlayerEngine(
             startPositionMillis = startPositionMillis,
             autoPlay = autoPlay,
             initialVolume = PlayerVolume.volumeForLevel(volumeLevel),
-            initialSpeed = state.playbackSpeed,
+            initialSpeed = PlaybackSpeed.rate(state.speedTenths),
         )
     }
 
     private fun onArchiveChanged() {
         val playback = archivePlayer ?: return
         val paused = state.isPlaying && !playback.isPlaying
+        // Playing può ripetersi dopo pausa, buffering o ritorno dall'host. Solo
+        // la prima partenza del file fa comparire l'intestazione automatica.
+        val firstPlay = archiveHistory.onPlayback(currentArchiveVideo(), playback.isPlaying)
         state = state.copy(
+            archiveIntroVisible = state.archiveIntroVisible ||
+                (firstPlay && !state.controlsVisible && !state.hasModalOverlay && !state.volumePanelVisible),
             isPlaying = playback.isPlaying,
             isBuffering = playback.isBuffering,
             positionMillis = playback.positionMillis,
@@ -807,8 +810,12 @@ class PlayerEngine(
     }
 
     private fun destroyPlayer() {
-        archivePlayer?.release()
-        archivePlayer = null
+        archivePlayer?.let {
+            // La velocità di anteprima appartiene solo a questa istanza di VLC.
+            state = state.copy(archiveIntroVisible = false, speedPanel = null)
+            it.release()
+            archivePlayer = null
+        }
         lastWatchedPositionMillis = 0L
         // Il cane da guardia muore con il player: un'interruzione voluta non
         // deve contare come stallo.
@@ -1203,8 +1210,10 @@ class PlayerEngine(
     private fun switchArchive(newIndex: Int) {
         if (exited) return
         saveProgress()
+        closeVolumePanel()
         destroyPlayer()
         archiveIndex = newIndex
+        archiveHistory.onFileChange()
         state = state.copy(
             positionMillis = 0L,
             durationMillis = 0L,
@@ -1509,7 +1518,7 @@ class PlayerEngine(
         replayDurationMillis = 0L
         state = state.copy(isReplay = false, errorMessage = null, positionMillis = 0L,
             durationMillis = 0L, controlsVisible = false, isBuffering = true, isPlaying = false,
-            playbackSpeed = 1f, currentTitle = currentLiveChannel()?.name.orEmpty())
+            currentTitle = currentLiveChannel()?.name.orEmpty())
         resetLiveRecovery()
         destroyPlayer()
         buildPlayer(0L, autoPlay = true)
@@ -1680,24 +1689,51 @@ class PlayerEngine(
         state = state.copy(controlsVisible = true)
     }
 
-    /** Cicla le velocità per film/episodi/replay; la diretta resta a velocità normale. */
-    fun cyclePlaybackSpeed() {
-        if (isLiveSource && replayProgram == null) return
-        val speed = PlaybackSpeed.next(state.playbackSpeed)
-        exoPlayer?.setPlaybackParameters(PlaybackParameters(speed))
-        archivePlayer?.setSpeed(speed)
-        state = state.copy(playbackSpeed = speed, controlsVisible = true)
+    fun openSpeedPanel() {
+        if (archivePlayer == null || state.hasModalOverlay) return
+        closeVolumePanel()
+        state = state.copy(speedPanel = SpeedPanel.PRESETS, controlsVisible = true, archiveIntroVisible = false)
+    }
+
+    fun customizeSpeed() {
+        if (state.speedPanel == SpeedPanel.PRESETS) state = state.copy(speedPanel = SpeedPanel.CUSTOM)
+    }
+
+    /** L'anteprima non modifica il valore da ripristinare con Indietro o al cambio di file. */
+    fun previewSpeed(tenths: Int) {
+        if (state.speedPanel == SpeedPanel.CUSTOM) archivePlayer?.setSpeed(PlaybackSpeed.rate(tenths))
+    }
+
+    fun confirmSpeed(tenths: Int) {
+        val playback = archivePlayer ?: return
+        if (state.speedPanel == null) return
+        val speed = PlaybackSpeed.clamp(tenths)
+        playback.setSpeed(PlaybackSpeed.rate(speed))
+        state = state.copy(speedTenths = speed, speedPanel = null, controlsVisible = true)
+    }
+
+    fun backFromSpeedPanel() {
+        if (state.speedPanel == SpeedPanel.CUSTOM) {
+            archivePlayer?.setSpeed(PlaybackSpeed.rate(state.speedTenths))
+            state = state.copy(speedPanel = SpeedPanel.PRESETS)
+        } else {
+            state = state.copy(speedPanel = null)
+        }
+    }
+
+    fun endArchiveIntro() {
+        if (state.archiveIntroVisible) state = state.copy(archiveIntroVisible = false)
     }
 
     fun showControls() {
-        state = state.copy(controlsVisible = true)
+        state = state.copy(controlsVisible = true, archiveIntroVisible = false)
     }
 
     fun hideControls() {
-        state = state.copy(controlsVisible = false)
+        state = state.copy(controlsVisible = false, archiveIntroVisible = false)
     }
 
-    fun seekBySeconds(seconds: Int) {
+    fun seekBySeconds(seconds: Int, showBar: Boolean = true) {
         if (isLiveSource && replayProgram == null) return
         if (replayProgram != null) {
             val player = exoPlayer ?: return
@@ -1726,7 +1762,10 @@ class PlayerEngine(
         if (duration > 0L) target = target.coerceAtMost(duration)
         exoPlayer?.seekTo(target)
         archivePlayer?.seekTo(target)
-        state = state.copy(positionMillis = archivePlayer?.positionMillis ?: target, controlsVisible = true)
+        state = state.copy(
+            positionMillis = archivePlayer?.positionMillis ?: target,
+            controlsVisible = state.controlsVisible || showBar,
+        )
     }
 
     fun openTrackPanel(panel: TrackPanelType) {
@@ -1857,10 +1896,11 @@ class PlayerEngine(
 
     /**
      * Qualunque tasto dell'utente azzera il conteggio degli episodi automatici:
-     * se il telecomando si muove, c'è qualcuno. Non tocca i pannelli già aperti,
-     * così il rilevatore non interferisce con i comandi.
+     * se il telecomando si muove, c'è qualcuno. L'introduzione automatica di
+     * un video dell'Archivio lascia subito il posto al comando richiesto.
      */
     fun noteUserInput() {
+        endArchiveIntro()
         stillWatching.onUserInput()
     }
 
