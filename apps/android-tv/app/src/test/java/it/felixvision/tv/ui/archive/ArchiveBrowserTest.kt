@@ -8,10 +8,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -158,7 +161,9 @@ class ArchiveBrowserTest {
         photoRow.requestFocus()
         photoRow.performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
-        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).assertIsFocused()
+        rule.onNodeWithTag(ARCHIVE_VIEWER_TAG)
+            .assert(hasAnyAncestor(isDialog()))
+            .assertIsFocused()
 
         rule.onNodeWithTag(ARCHIVE_VIEWER_TAG).performKeyInput { pressKey(Key.Back) }
         rule.waitForIdle()

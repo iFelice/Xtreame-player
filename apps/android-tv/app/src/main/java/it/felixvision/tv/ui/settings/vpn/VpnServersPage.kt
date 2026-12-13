@@ -14,7 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.window.Dialog
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import it.felixvision.tv.ui.components.*
@@ -239,7 +239,7 @@ internal fun VpnRenameDialog(initialName: String, scale: UiScale, onClose: () ->
 @Composable
 private fun VpnDialog(scale: UiScale, onClose: () -> Unit, content: @Composable ColumnScope.(FocusRequester) -> Unit) {
     val focus = remember { FocusRequester() }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    QuickLockDialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BackHandler { onClose() }
         LaunchedEffect(Unit) { withFrameNanos { }; focus.requestFocus() }
         Column(Modifier.fillMaxWidth(0.9f).ignoreHeldOkUntilReleased().onPreviewKeyEvent {

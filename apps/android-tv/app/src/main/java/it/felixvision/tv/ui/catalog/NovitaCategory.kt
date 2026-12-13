@@ -11,13 +11,13 @@ const val NOVITA_CATEGORY_ID = "__fvp_novita__"
 const val NOVITA_HOME_ROW_LIMIT = 60
 
 /** Righe della pagina Novità: i recenti Xtream e, separata, NOVITÀ delle liste M3U. */
-const val NOVITA_HOME_M3U_LIMIT = 60
+const val NOVITA_HOME_M3U_LIMIT = 150
 
 /** Massimo di elementi recenti disponibili nella categoria Novità di Film e Serie. */
 const val NOVITA_CATEGORY_RECENT_LIMIT = 120
 
 /**
- * La home mostra una selezione più breve rispetto alle sezioni Film e Serie.
+ * La Home ha limiti distinti per le righe Xtream e M3U.
  *
  * [limit] esiste perché la riga NOVITÀ delle liste M3U ha un tetto suo: il
  * chiamante deve applicare il filtro dei contenuti protetti **prima** del

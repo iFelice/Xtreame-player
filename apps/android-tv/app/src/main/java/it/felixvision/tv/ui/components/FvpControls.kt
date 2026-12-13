@@ -126,6 +126,7 @@ fun FvpTextField(
                 state = state,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .excludeQuickLock()
                     .then(editorModifier),
                 enabled = enabled,
                 textStyle = TextStyle(color = FvpColors.TextPrimary, fontSize = scale.sp(18f)),
@@ -174,6 +175,7 @@ fun FvpPasswordField(
                 state = state,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .excludeQuickLock()
                     .then(editorModifier),
                 enabled = enabled,
                 textStyle = TextStyle(color = FvpColors.TextPrimary, fontSize = scale.sp(18f)),

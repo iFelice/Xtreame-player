@@ -40,7 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
@@ -327,7 +327,7 @@ fun ContinueWatchingRow(
     // chiude senza fare nulla; il menu si apre con OK ancora premuto e il
     // rilascio non deve attivare "Apri scheda".
     menuEntry?.let { entry ->
-        Dialog(
+        QuickLockDialog(
             onDismissRequest = { menuEntry = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {

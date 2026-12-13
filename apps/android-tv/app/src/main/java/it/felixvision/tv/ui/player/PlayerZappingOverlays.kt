@@ -24,7 +24,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.window.Dialog
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import it.felixvision.tv.ui.components.FvpCompactButton
@@ -87,7 +87,7 @@ fun PlayerZappingEndDialog(
         withFrameNanos { }
         runCatching { yesFocus.requestFocus() }
     }
-    Dialog(
+    QuickLockDialog(
         onDismissRequest = onNo,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {

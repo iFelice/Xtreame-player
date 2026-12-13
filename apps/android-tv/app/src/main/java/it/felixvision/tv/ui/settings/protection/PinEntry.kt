@@ -1,5 +1,6 @@
 package it.felixvision.tv.ui.settings.protection
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import it.felixvision.tv.data.playback.ChannelNumberInput
 import it.felixvision.tv.data.protection.PinHasher
 import it.felixvision.tv.ui.components.FvpCompactButton
 import it.felixvision.tv.ui.components.UiScale
+import it.felixvision.tv.ui.components.excludeQuickLock
 import it.felixvision.tv.ui.theme.FvpColors
 import it.felixvision.tv.ui.theme.settingsRowText
 
@@ -97,6 +99,8 @@ fun PinEntry(
 
     Column(
         modifier = modifier
+            .excludeQuickLock()
+            .focusGroup()
             .testTag(PIN_ENTRY_TAG)
             // Tasti numerici del telecomando intercettati sul contenitore:
             // valgono come il tastierino a schermo, con conferma automatica

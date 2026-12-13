@@ -22,6 +22,11 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import it.felixvision.tv.AppContainer
 import it.felixvision.tv.core.AppLog
 import it.felixvision.tv.data.catalog.Category
+import it.felixvision.tv.data.catalog.Catalog
+import it.felixvision.tv.data.catalog.allCategoryIds
+import it.felixvision.tv.data.protection.ProtectedContentData
+import it.felixvision.tv.data.protection.ProtectedFilter
+import it.felixvision.tv.data.protection.ProtectedKind
 import it.felixvision.tv.data.catalog.VodStream
 import it.felixvision.tv.data.catalog.LiveStream
 import it.felixvision.tv.data.channels.MyChannelPlayback
@@ -76,7 +81,7 @@ class PlayerEngine(
 
     private val source: PlaybackSource = session.source
     private val isLiveSource: Boolean = source is PlaybackSource.Live
-    private val allLiveChannels: List<LiveStream> =
+    private var allLiveChannels: List<LiveStream> =
         (source as? PlaybackSource.Live)?.let { live ->
             live.allChannels.ifEmpty { live.channels }
         }.orEmpty()
@@ -113,7 +118,7 @@ class PlayerEngine(
      * scorrono queste voci, nell'ordine del file. Vuota per i film Xtream.
      */
     private val movieSource: PlaybackSource.Movie? = source as? PlaybackSource.Movie
-    private val movieQueue: List<VodStream> = movieSource?.queue.orEmpty()
+    private var movieQueue: List<VodStream> = movieSource?.queue.orEmpty()
     private var movieIndex: Int = movieSource?.startIndex
         ?.coerceIn(0, (movieQueue.size - 1).coerceAtLeast(0))
         ?: 0
@@ -906,6 +911,51 @@ class PlayerEngine(
         }
     }
 
+    // Dopo 000 il player può restare aperto: anche le modifiche successive a
+    // "I miei canali" devono rispettare le nuove restrizioni.
+    private var lockedData: ProtectedContentData? = null
+
+    private fun allowedChannel(channel: LiveStream): Boolean {
+        val data = lockedData ?: return true
+        return !ProtectedFilter.isItemHidden(data, ProtectedKind.LIVE, channel.streamId, channel.allCategoryIds)
+    }
+
+    /** Controlla ciò che è in onda adesso (non il punto iniziale della sessione). */
+    fun restrictPlayback(data: ProtectedContentData?, catalog: Catalog?): Boolean {
+        cancelNumberInput()
+        if (source is PlaybackSource.Archive) return true
+        if (data == null) return false
+        lockedData = data
+        when (source) {
+            is PlaybackSource.Live -> {
+                val current = currentLiveChannel() ?: return false
+                if (!allowedChannel(current)) return false
+                channels = channels.filter(::allowedChannel)
+                allLiveChannels = allLiveChannels.filter(::allowedChannel)
+                liveIndex = channels.indexOfFirst { it.streamId == current.streamId }.coerceAtLeast(0)
+                detachedInsertIndex = detachedInsertIndex.coerceAtMost(channels.size)
+                state = state.copy(
+                    liveChannels = channels, totalChannels = channels.size,
+                    currentChannelIndex = liveIndex, channelListVisible = false, banner = null,
+                )
+            }
+            is PlaybackSource.Movie -> {
+                val current = currentMovie() ?: return false
+                if (ProtectedFilter.filterVodStreams(listOf(current), data).isEmpty()) return false
+                movieQueue = ProtectedFilter.filterVodStreams(movieQueue, data)
+                movieIndex = movieQueue.indexOfFirst { it.streamId == current.streamId }.coerceAtLeast(0)
+            }
+            is PlaybackSource.Series -> {
+                val series = source.playback
+                val item = catalog?.series?.firstOrNull { it.seriesId == series.seriesId }
+                val categories = item?.allCategoryIds.orEmpty() + listOfNotNull(series.categoryId)
+                return !ProtectedFilter.isItemHidden(data, ProtectedKind.SERIES, series.seriesId, categories)
+            }
+            is PlaybackSource.Archive -> return true
+        }
+        return true
+    }
+
     private fun currentLiveChannel(): LiveStream? =
         detachedLiveChannel ?: channels.getOrNull(liveIndex)
 
@@ -1342,7 +1392,7 @@ class PlayerEngine(
         val sync = MyChannelPlayback.sync(
             onAir = currentLiveChannel(),
             positionHint = if (detachedLiveChannel != null) detachedInsertIndex else liveIndex,
-            updated = updated,
+            updated = updated.filter(::allowedChannel),
         )
         channels = sync.channels
         liveIndex = LiveZapping.clamp(sync.index, channels.size)

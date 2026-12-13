@@ -49,7 +49,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.window.Dialog
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -256,8 +256,7 @@ fun SettingsScreen(
                     modifier = pageModifier,
                     onBack = { showM3uLists = false },
                     onToggle = { sourceId, enabled -> viewModel.setSourceEnabled(sourceId, enabled) },
-                    onMoveUp = { sourceId -> viewModel.moveSource(sourceId, up = true) },
-                    onMoveDown = { sourceId -> viewModel.moveSource(sourceId, up = false) },
+                    onMoveTo = viewModel::moveSourceTo,
                     removalRow = state.removalRow,
                     removalMessage = state.removalMessage,
                     // Un valore solo, motivo e testo insieme: non è possibile
@@ -496,7 +495,7 @@ fun SettingsScreen(
     )
 
     if (showCatalogDialog) {
-        Dialog(
+        QuickLockDialog(
             onDismissRequest = { showCatalogDialog = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
@@ -514,7 +513,7 @@ fun SettingsScreen(
     }
 
     if (state.showExitConfirm) {
-        Dialog(
+        QuickLockDialog(
             onDismissRequest = { viewModel.onExitCancel() },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {

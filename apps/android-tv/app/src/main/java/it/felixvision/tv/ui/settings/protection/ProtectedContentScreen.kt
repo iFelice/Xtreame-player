@@ -45,7 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
 import androidx.tv.material3.DenseListItem
@@ -541,7 +541,7 @@ private fun ProtectedRemoveConfirmDialog(
         runCatching { noFocus.requestFocus() }
     }
 
-    Dialog(
+    QuickLockDialog(
         onDismissRequest = onNo,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {

@@ -237,7 +237,7 @@ object ProtectedFilter {
      * sue categorie: `isCategoryHidden` su ciascun id dell'insieme, così
      * l'appartenenza non dipende dalla categoria principale.
      */
-    private fun isItemHidden(
+    internal fun isItemHidden(
         data: ProtectedContentData,
         kind: ProtectedKind,
         itemId: String,

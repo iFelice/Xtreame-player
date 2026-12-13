@@ -1,9 +1,10 @@
 package it.felixvision.tv.ui.settings
 
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,13 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -25,10 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import it.felixvision.tv.data.sources.RemovalAction
 import it.felixvision.tv.data.sources.Source
@@ -37,20 +39,18 @@ import it.felixvision.tv.ui.components.FvpCheckboxButton
 import it.felixvision.tv.ui.components.FvpPrimaryButton
 import it.felixvision.tv.ui.components.FvpSecondaryButton
 import it.felixvision.tv.ui.components.UiScale
+import it.felixvision.tv.ui.components.fvpGlassPanel
 import it.felixvision.tv.ui.components.fvpLongPress
-import it.felixvision.tv.ui.components.ignoreHeldOkUntilReleased
 import it.felixvision.tv.ui.theme.FvpColors
 import it.felixvision.tv.ui.theme.settingsRowSpacing
 import it.felixvision.tv.ui.theme.settingsRowText
-import it.felixvision.tv.ui.components.fvpGlassPanel
+import kotlinx.coroutines.launch
 
 /** Tag di test della pagina "Liste M3U". */
 const val SETTINGS_PAGE_M3U_LISTS_TAG = "settings_page_m3u_lists"
 
-/** Titolo della pagina e delle finestre di riordino. */
+/** Titolo e comandi della pagina. */
 const val SETTINGS_M3U_LISTS_TITLE = "Liste M3U"
-const val SETTINGS_M3U_MOVE_UP = "Sposta su"
-const val SETTINGS_M3U_MOVE_DOWN = "Sposta giù"
 const val SETTINGS_M3U_CLOSE = "Chiudi"
 
 /**
@@ -59,9 +59,7 @@ const val SETTINGS_M3U_CLOSE = "Chiudi"
  *
  * - una riga per lista: posizione (`M1`, `M2`, …), nome del file e interruttore
  *   "Mostra" (OK accende o spegne la singola lista);
- * - **pressione lunga** sull'interruttore: menu "Sposta su" / "Sposta giù", lo
- *   stesso comportamento di "I miei canali". Ai bordi del gruppo la voce è
- *   disattivata;
+ * - pressione lunga: anteprima con le frecce; OK salva, Indietro annulla;
  * - la posizione è il numero dell'etichetta: le liste accese stanno davanti,
  *   quelle spente in coda, e dopo ogni spostamento i numeri si ricompattano da
  *   1 a n ([Sources.moveM3u], [Sources.normalizeM3uPositions]);
@@ -78,8 +76,7 @@ internal fun M3uListsPage(
     modifier: Modifier = Modifier,
     onBack: () -> Unit = {},
     onToggle: (String, Boolean) -> Unit = { _, _ -> },
-    onMoveUp: (String) -> Unit = {},
-    onMoveDown: (String) -> Unit = {},
+    onMoveTo: suspend (String, Int, List<Source>) -> Unit = { _, _, _ -> },
     /** Nomi delle liste confermate fuori indice (sezione in fondo alla pagina). */
     removedNames: List<String> = emptyList(),
     noveltyRows: List<M3uNoveltyRow> = emptyList(),
@@ -103,19 +100,39 @@ internal fun M3uListsPage(
     onAlignNoveltyClock: (String) -> Unit = {},
     onRecheckNovelty: (String) -> Unit = {},
 ) {
-    BackHandler { onBack() }
-
-    val lists = Sources.m3uPageOrder(sources)
+    val original = Sources.m3uPageOrder(sources)
     val names = Sources.displayNames(sources)
-    // Un requester per riga: dopo uno spostamento il focus torna sulla lista
-    // spostata, così due "Sposta giù" di fila muovono la stessa lista.
+    val scroll = rememberLazyListState()
+    val moveFocus = remember { FocusRequester() }
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    // Ultima riga toccata dall'utente: dopo lo spostamento (o l'accensione, che
-    // può spostarla in coda) il focus torna lì. Non si tocca il focus quando è
-    // il catalogo a cambiare.
-    var lastInteractedId by remember { mutableStateOf<String?>(null) }
-    var entryFocused by remember { mutableStateOf(false) }
-    var menuFor by remember { mutableStateOf<String?>(null) }
+    var entryFocused by remember(original.isEmpty()) { mutableStateOf(false) }
+    var restoreId by remember { mutableStateOf<String?>(null) }
+    // Se cambia l'indice mentre si sposta, scartare la bozza ormai superata.
+    var movingId by remember(original) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var saving by remember(original) { mutableStateOf(false) }
+    var target by remember(original) { mutableStateOf(0) }
+    var confirmDown by remember(movingId) { mutableStateOf(false) }
+    val lists = movingId?.let { Sources.m3uPageOrder(Sources.moveM3uTo(original, it, target)) } ?: original
+
+    fun finishMove(save: Boolean) {
+        val id = movingId ?: return
+        if (saving) return
+        if (!save || lists == original) {
+            movingId = null
+            return
+        }
+        saving = true
+        scope.launch {
+            try {
+                onMoveTo(id, target, original)
+            } finally {
+                movingId = null
+                saving = false
+            }
+        }
+    }
+    BackHandler { if (movingId != null) finishMove(false) else onBack() }
 
     // Focus d'ingresso, una volta sola: l'interruttore della prima lista (o
     // "Chiudi" se non c'è nessuna lista, così Indietro non esce dalla pagina).
@@ -131,7 +148,7 @@ internal fun M3uListsPage(
         // Solo un cambiamento: al primo disegno non c'è niente da recuperare.
         if (visible == removalSeen) return@LaunchedEffect
         removalSeen = visible
-        if (!visible && removalHadFocus) {
+        if (!visible && removalHadFocus && movingId == null) {
             withFrameNanos { }
             val target = lists.firstOrNull()?.let { rowRequesters[it.id] } ?: emptyFocus
             runCatching { target.requestFocus() }
@@ -139,25 +156,60 @@ internal fun M3uListsPage(
         }
     }
 
-    LaunchedEffect(lists.firstOrNull()?.id) {
-        if (entryFocused) return@LaunchedEffect
+    // Il focus di riordino non appartiene a una riga riciclabile. Al rilascio
+    // si ricrea il pulsante e si attende che sia composto prima di focalizzarlo.
+    LaunchedEffect(movingId, target, original) {
+        val moving = movingId
+        val id = moving ?: restoreId ?: if (!entryFocused) lists.firstOrNull()?.id else return@LaunchedEffect
+        val index = lists.indexOfFirst { it.id == id }.coerceAtLeast(0)
+        if (moving != null) moveFocus.requestFocus()
         withFrameNanos { }
-        val target = lists.firstOrNull()?.let { rowRequesters[it.id] } ?: emptyFocus
-        if (runCatching { target.requestFocus() }.isSuccess) entryFocused = true
+        if (lists.isNotEmpty() && (moving != null || restoreId != null)) {
+            val layout = scroll.layoutInfo
+            val row = layout.visibleItemsInfo.firstOrNull { it.key == lists[index].id }
+            if (row == null || row.offset < layout.viewportStartOffset ||
+                row.offset + row.size > layout.viewportEndOffset
+            ) scroll.scrollToItem(index + 1, -layout.viewportSize.height / 3)
+        }
+        if (moving != null) return@LaunchedEffect
+        repeat(4) {
+            withFrameNanos { }
+            val requester = if (lists.isEmpty()) emptyFocus else rowRequesters[lists[index].id]
+            if (runCatching { requester?.requestFocus() }.getOrNull() == true) {
+                entryFocused = true
+                restoreId = null
+                return@LaunchedEffect
+            }
+        }
     }
 
-    // Dopo uno spostamento o un interruttore le posizioni cambiano: il focus
-    // resta sulla riga toccata, così due "Sposta giù" di fila muovono la stessa
-    // lista (e spegnendola la si ritrova in fondo, dove è finita).
-    LaunchedEffect(lists.map { it.id }) {
-        val id = lastInteractedId ?: return@LaunchedEffect
-        withFrameNanos { }
-        runCatching { rowRequesters[id]?.requestFocus() }
-    }
+    val reorderKeys = Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+        if (movingId == null) return@onPreviewKeyEvent false
+        if (saving) return@onPreviewKeyEvent true
+        val key = event.nativeKeyEvent
+        when (key.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (key.action == KeyEvent.ACTION_DOWN) {
+                    val next = target + if (key.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                    if (original.getOrNull(next)?.enabled == original[target].enabled) target = next
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                // Il rilascio della pressione lunga non è una conferma.
+                if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) confirmDown = true
+                if (key.action == KeyEvent.ACTION_UP && confirmDown) finishMove(true)
+            }
+            KeyEvent.KEYCODE_BACK -> if (key.action == KeyEvent.ACTION_UP) finishMove(false)
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> Unit
+            else -> return@onPreviewKeyEvent false
+        }
+        true
+    }.focusRequester(moveFocus).focusable(movingId != null)
 
     LazyColumn(
+        state = scroll,
         modifier = modifier
-            .fillMaxSize()
+            .then(reorderKeys)
             .padding(horizontal = scale.dp(24f), vertical = scale.dp(16f))
             .testTag(SETTINGS_PAGE_M3U_LISTS_TAG),
         verticalArrangement = Arrangement.spacedBy(scale.settingsRowSpacing),
@@ -173,7 +225,7 @@ internal fun M3uListsPage(
                 )
                 Text(
                     text = "La posizione è il numero: le liste accese stanno davanti, quelle spente in coda. " +
-                        "OK accende o spegne la lista, la pressione lunga apre \"Sposta su\" e \"Sposta giù\".",
+                        "OK accende o spegne la lista, tieni premuto OK per spostarla.",
                     color = FvpColors.TextSecondary,
                     fontSize = scale.settingsRowText,
                 )
@@ -205,17 +257,26 @@ internal fun M3uListsPage(
 
         items(lists, key = { it.id }) { source ->
             val rowFocus = remember(source.id) { FocusRequester() }
-            SideEffect { rowRequesters[source.id] = rowFocus }
+            DisposableEffect(source.id) {
+                rowRequesters[source.id] = rowFocus
+                onDispose { rowRequesters.remove(source.id) }
+            }
+            val moving = movingId == source.id
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (moving) Modifier.border(
+                            scale.dp(3f), FvpColors.GreenFocus, RoundedCornerShape(scale.dp(12f)),
+                        ) else Modifier,
+                    )
                     .fvpGlassPanel(scale, 12f)
                     .padding(horizontal = scale.dp(16f), vertical = scale.dp(10f))
                     .testTag("settings_m3u_row_${source.id}"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(scale.dp(2f))) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(scale.dp(2f))) {
                     Text(
                         text = "${source.label} · ${names[source.id] ?: Sources.typeName(source.type)}",
                         color = FvpColors.TextPrimary,
@@ -223,23 +284,38 @@ internal fun M3uListsPage(
                         modifier = Modifier.testTag("settings_m3u_title_${source.id}"),
                     )
                     Text(
-                        text = Sources.statusLabel(source),
+                        text = if (moving) "Su/Giù Sposta   ·   OK Conferma   ·   Indietro Annulla" else Sources.statusLabel(source),
                         color = FvpColors.TextSecondary,
                         fontSize = scale.settingsRowText,
                         modifier = Modifier.testTag("settings_m3u_status_${source.id}"),
                     )
                 }
-                FvpCheckboxButton(
+                if (moving) {
+                    // Le liste non selezionate hanno già lo stato sotto il nome.
+                    val dimmed = FvpColors.TextSecondary.copy(alpha = 0.4f)
+                    val up = original.getOrNull(target - 1)?.enabled == source.enabled
+                    val down = original.getOrNull(target + 1)?.enabled == source.enabled
+                    val green = FvpColors.GreenFocus
+                    Row(horizontalArrangement = Arrangement.spacedBy(scale.dp(10f))) {
+                        Text("▲", color = if (up) green else dimmed, fontSize = scale.settingsRowText)
+                        Text("MUOVI", color = green, fontSize = scale.settingsRowText)
+                        Text("▼", color = if (down) green else dimmed, fontSize = scale.settingsRowText)
+                    }
+                } else if (movingId == null) FvpCheckboxButton(
                     text = SETTINGS_SOURCE_TOGGLE_LABEL,
                     checked = source.enabled,
                     onCheckedChange = { enabled ->
-                        lastInteractedId = source.id
+                        restoreId = source.id
                         onToggle(source.id, enabled)
                     },
                     scale = scale,
                     modifier = Modifier
                         .focusRequester(rowFocus)
-                        .fvpLongPress { menuFor = source.id }
+                        .fvpLongPress {
+                            target = original.indexOfFirst { it.id == source.id }
+                            restoreId = source.id
+                            movingId = source.id
+                        }
                         .testTag("settings_m3u_toggle_${source.id}"),
                 )
             }
@@ -338,28 +414,6 @@ internal fun M3uListsPage(
                 }
             }
         }
-    }
-
-    val menuSource = menuFor?.let { id -> lists.firstOrNull { it.id == id } }
-    if (menuSource != null) {
-        M3uMoveDialog(
-            source = menuSource,
-            name = names[menuSource.id] ?: Sources.typeName(menuSource.type),
-            canMoveUp = Sources.canMoveM3u(sources, menuSource.id, up = true),
-            canMoveDown = Sources.canMoveM3u(sources, menuSource.id, up = false),
-            scale = scale,
-            onMoveUp = {
-                onMoveUp(menuSource.id)
-                lastInteractedId = menuSource.id
-                menuFor = null
-            },
-            onMoveDown = {
-                onMoveDown(menuSource.id)
-                lastInteractedId = menuSource.id
-                menuFor = null
-            },
-            onDismiss = { menuFor = null },
-        )
     }
 }
 
@@ -597,95 +651,6 @@ private fun M3uNoveltyRowCard(
                     onClick = onSecondary,
                     scale = scale,
                     modifier = Modifier.testTag("settings_m3u_novelty_secondary_${row.sourceId}"),
-                )
-            }
-        }
-    }
-}
-
-/**
- * Menu della pressione lunga: "Sposta su" / "Sposta giù" e "Chiudi". Le voci di
- * spostamento sono disattivate ai bordi del gruppo (prime accese, ultime
- * spente); il focus parte dalla prima voce disponibile.
- */
-@Composable
-private fun M3uMoveDialog(
-    source: Source,
-    name: String,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    scale: UiScale,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val upFocus = remember(source.id) { FocusRequester() }
-    val downFocus = remember(source.id) { FocusRequester() }
-    val closeFocus = remember(source.id) { FocusRequester() }
-    LaunchedEffect(source.id) {
-        withFrameNanos { }
-        val target = when {
-            canMoveUp -> upFocus
-            canMoveDown -> downFocus
-            else -> closeFocus
-        }
-        runCatching { target.requestFocus() }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        BackHandler { onDismiss() }
-        Box(
-            modifier = Modifier
-                // Aperta dalla pressione lunga di OK: il rilascio del tasto ancora
-                // premuto non deve attivare la prima voce.
-                .ignoreHeldOkUntilReleased()
-                .fillMaxSize()
-                .background(FvpColors.Background.copy(alpha = 0.85f))
-                .padding(scale.dp(32f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fvpGlassPanel(scale, 12f)
-                    .padding(scale.dp(20f))
-                    .testTag("settings_m3u_move_dialog"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(scale.dp(10f)),
-            ) {
-                Text(
-                    text = "${source.label} · $name",
-                    color = FvpColors.TextPrimary,
-                    fontSize = scale.sp(18f),
-                    fontWeight = FontWeight.Bold,
-                )
-                FvpSecondaryButton(
-                    text = SETTINGS_M3U_MOVE_UP,
-                    onClick = onMoveUp,
-                    scale = scale,
-                    enabled = canMoveUp,
-                    modifier = Modifier
-                        .focusRequester(upFocus)
-                        .testTag("settings_m3u_move_up"),
-                )
-                FvpSecondaryButton(
-                    text = SETTINGS_M3U_MOVE_DOWN,
-                    onClick = onMoveDown,
-                    scale = scale,
-                    enabled = canMoveDown,
-                    modifier = Modifier
-                        .focusRequester(downFocus)
-                        .testTag("settings_m3u_move_down"),
-                )
-                FvpPrimaryButton(
-                    text = SETTINGS_M3U_CLOSE,
-                    onClick = onDismiss,
-                    scale = scale,
-                    modifier = Modifier
-                        .focusRequester(closeFocus)
-                        .testTag("settings_m3u_move_close"),
                 )
             }
         }

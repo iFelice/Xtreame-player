@@ -21,7 +21,7 @@ import org.junit.Test
  *    nascosta non consuma un posto visibile;
  * 2. l'ordine è il primo inserimento ricevuto dal catalogo, non viene
  *    ricalcolato qui (e non è mai la data di pubblicazione);
- * 3. le due viste hanno tetti diversi: 60 in Home, 120 in Film.
+ * 3. le due viste hanno tetti diversi: 150 in Home, 120 in Film.
  */
 class VisibleContentM3uNoveltyTest {
 
@@ -63,8 +63,7 @@ class VisibleContentM3uNoveltyTest {
 
     @Test
     fun `le novita nascoste non occupano posti nel taglio della Home`() {
-        // 70 novità: le prime 10 sono nascoste. Se il filtro arrivasse dopo il
-        // taglio, la Home mostrerebbe 50 voci invece di 60.
+        // 70 novità: le prime 10 sono nascoste.
         val candidates = (1..70).map { i ->
             novelty(stream("s$i"), firstInsertion = 10_000L - i)
         }
@@ -85,7 +84,7 @@ class VisibleContentM3uNoveltyTest {
     }
 
     @Test
-    fun `il taglio della Home e 60 voci visibili, sempre dopo il filtro`() {
+    fun `il taglio della Home e 150 voci visibili, sempre dopo il filtro`() {
         val candidates = (1..(NOVITA_HOME_M3U_LIMIT + 20)).map { i ->
             novelty(stream("s$i"), firstInsertion = 100_000L - i)
         }
@@ -93,7 +92,8 @@ class VisibleContentM3uNoveltyTest {
         val filtered = visible(candidates, hidden("s1"))
         val home = m3uHomeNovelties(filtered.m3uNovelties)
 
-        assertEquals(NOVITA_HOME_M3U_LIMIT, home.size)
+        assertEquals(150, home.size)
+        assertEquals(120, m3uFilmNovelties(filtered.m3uNovelties).size)
         assertTrue(home.none { it.streamId == "$sourceId:s1" })
         // La voce nascosta è sparita dai dati, non solo dalla vista: il taglio
         // non ha dovuto "sprecare" un posto per lei.
