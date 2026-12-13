@@ -148,6 +148,23 @@ class SourceOrderTest {
         assertEquals(listOf("src1", "s1", "s2"), repository.enabledSources().map { it.id })
     }
 
+    @Test
+    fun `anteprima di piu righe e una sola conferma senza attraversare i gruppi`() = runTest {
+        val store = FakeStore(listOf(account, list(1), list(2), list(3), list(4, false)))
+        val repo = SourceRepository(store)
+        val original = Sources.m3uPageOrder(store.rows)
+        val preview = Sources.moveM3uTo(original, "s3", 0)
+        assertEquals(original, Sources.m3uPageOrder(store.rows))
+        repo.moveM3uTo("s3", 3, original)
+        assertEquals(0L, repo.revision.value)
+        repo.moveM3uTo("s3", 0, original)
+        assertEquals(listOf("s3", "s1", "s2", "s4"), Sources.m3uPageOrder(store.rows).map { it.id })
+        assertEquals(Sources.m3uPageOrder(preview), Sources.m3uPageOrder(store.rows))
+        repo.moveM3uTo("s1", 2, original) // anteprima superata
+        assertEquals(1L, repo.revision.value)
+        assertEquals(account, store.rows.first())
+    }
+
     private class FakeStore(var rows: List<Source>) : SourceStore {
 
         override suspend fun load(): List<Source> =

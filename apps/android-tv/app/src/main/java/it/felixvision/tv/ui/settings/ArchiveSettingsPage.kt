@@ -30,7 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import it.felixvision.tv.data.archive.Archive
@@ -432,7 +432,7 @@ internal fun SettingsArchivePage(
 
     // Conferma di rimozione: mai una cancellazione senza una seconda risposta.
     pendingRemove?.let { archive ->
-        Dialog(
+        QuickLockDialog(
             onDismissRequest = { pendingRemove = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {

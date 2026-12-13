@@ -82,6 +82,16 @@ class SourceRepository(
         _revision.value += 1L
     }
 
+    /** Una sola scrittura al termine del riordino; non sovrascrive un indice cambiato. */
+    suspend fun moveM3uTo(sourceId: String, target: Int, original: List<Source>) {
+        val current = store.load()
+        if (Sources.m3uPageOrder(current) != original) return
+        val moved = Sources.moveM3uTo(current, sourceId, target)
+        if (moved == current) return
+        store.save(moved)
+        notifyChanged()
+    }
+
     /** Interruttore generale "Mostra" delle liste M3U. */
     suspend fun setM3uListsVisible(visible: Boolean) {
         if (listsVisibility.listsVisible() == visible) return

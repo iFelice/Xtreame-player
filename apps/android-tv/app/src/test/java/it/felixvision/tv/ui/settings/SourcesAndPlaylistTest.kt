@@ -10,17 +10,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.tv.material3.Text
 import it.felixvision.tv.data.sources.Source
 import it.felixvision.tv.data.sources.SourceType
+import it.felixvision.tv.data.sources.Sources
 import it.felixvision.tv.data.store.StoredCredentials
 import it.felixvision.tv.ui.components.FvpCompactButton
 import it.felixvision.tv.ui.components.UiScale
@@ -109,6 +114,42 @@ class SourcesAndPlaylistTest {
         rule.onNodeWithTag("settings_sources_m3u_open").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertTrue(opened)
+    }
+
+    @Test
+    fun `riordino continuo annulla oppure salva una volta e restituisce il focus a Mostra`() {
+        val original = (1..4).map { Source("s$it", SourceType.M3U, "M$it", enabled = it < 4, m3uUrl = "https://example.test/lista$it.m3u") }
+        var saves = 0
+        rule.setContent {
+            var rows by remember { mutableStateOf(original) }
+            FvpTheme {
+                M3uListsPage(
+                    sources = rows, listsVisible = true, scale = scale,
+                    onMoveTo = { id, target, _ ->
+                        saves++
+                        rows = Sources.moveM3uTo(rows, id, target)
+                    },
+                )
+            }
+        }
+        fun press(key: Key) {
+            rule.onNodeWithTag(SETTINGS_PAGE_M3U_LISTS_TAG).performKeyInput { pressKey(key) }
+            rule.waitForIdle()
+        }
+        repeat(2) { attempt ->
+            rule.onNodeWithTag("settings_m3u_toggle_s1").assertIsFocused()
+            press(Key.Menu) // stesso gestore della pressione lunga
+            repeat(3) { press(Key.DirectionDown) }
+            rule.onNodeWithTag("settings_m3u_title_s1").assertTextEquals("M3 · lista1")
+            assertEquals(0, saves)
+            press(if (attempt == 0) Key.Back else Key.DirectionCenter)
+            rule.onNodeWithTag("settings_m3u_toggle_s1").assertIsFocused()
+            val position = if (attempt == 0) 1 else 3
+            rule.onNodeWithTag("settings_m3u_title_s1").assertTextEquals("M$position · lista1")
+        }
+        assertEquals(1, saves)
+        press(Key.DirectionUp)
+        rule.onNodeWithTag("settings_m3u_toggle_s3").assertIsFocused()
     }
 
     @Test

@@ -273,8 +273,14 @@ object Sources {
         val page = m3uPageOrder(sources)
         val index = page.indexOfFirst { it.id == sourceId }
         if (index < 0) return sources
-        val target = if (up) index - 1 else index + 1
-        if (target !in page.indices) return sources
+        return moveM3uTo(sources, sourceId, if (up) index - 1 else index + 1)
+    }
+
+    /** Destinazione assoluta (da zero), sia per l'anteprima sia per il salvataggio. */
+    fun moveM3uTo(sources: List<Source>, sourceId: String, target: Int): List<Source> {
+        val page = m3uPageOrder(sources)
+        val index = page.indexOfFirst { it.id == sourceId }
+        if (index < 0 || index == target || target !in page.indices) return sources
         if (page[target].enabled != page[index].enabled) return sources
         val moved = page.toMutableList()
         val item = moved.removeAt(index)

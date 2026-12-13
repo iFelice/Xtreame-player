@@ -65,6 +65,9 @@ import it.felixvision.tv.player.ZappingController
 import it.felixvision.tv.ui.archive.ARCHIVE_BANNERS_MILLIS
 import it.felixvision.tv.ui.archive.ArchiveFileTitle
 import it.felixvision.tv.ui.catalog.MyChannelDialog
+import it.felixvision.tv.ui.components.LocalQuickLock
+import it.felixvision.tv.ui.components.LockBadge
+import it.felixvision.tv.ui.components.quickLockKeys
 import it.felixvision.tv.ui.components.ChannelNumberIndicator
 import it.felixvision.tv.ui.components.fvpLongPress
 import it.felixvision.tv.ui.components.rememberChannelSchedulePrograms
@@ -196,6 +199,20 @@ fun PlayerScreen(
     var myChannelEdit by remember(session.id) { mutableStateOf<MyChannel?>(null) }
     // Menu della pressione lunga sul canale in onda (guida o "I miei canali").
     var longPressMenuOpen by remember(session.id) { mutableStateOf(false) }
+
+    val shortcut = LocalQuickLock.current
+    DisposableEffect(shortcut, engine) {
+        shortcut?.restrictPlayer = { data, catalog ->
+            longPressMenuOpen = false
+            myChannelEdit = null
+            zapping.stop()
+            val listWasOpen = engine.state.channelListVisible
+            val keepPlaying = engine.restrictPlayback(data, catalog)
+            if (keepPlaying && listWasOpen) rootFocus.requestFocus()
+            keepPlaying
+        }
+        onDispose { shortcut?.restrictPlayer = null }
+    }
 
     // Player aperto da "I miei canali": la lista personale può cambiare mentre
     // si guarda (aggiunta, spostamento o rimozione dal menu del player). Lo
@@ -503,6 +520,7 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .quickLockKeys()
                 .fvpLongPress {
                     // Menu sopra il player: guida del canale oppure "I miei
                     // canali". La riproduzione continua.
@@ -1167,6 +1185,7 @@ fun PlayerScreen(
                     )
                 }
             }
+            LockBadge(scale, Modifier.align(Alignment.BottomEnd))
         }
     }
 

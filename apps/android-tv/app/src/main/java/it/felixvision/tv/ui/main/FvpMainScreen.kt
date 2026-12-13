@@ -40,7 +40,13 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.window.Dialog
+import androidx.compose.runtime.rememberUpdatedState
+import it.felixvision.tv.data.protection.ProtectedFilter
+import it.felixvision.tv.ui.components.LocalQuickLock
+import it.felixvision.tv.ui.components.LocalLockBadge
+import it.felixvision.tv.ui.components.QuickLockHost
+import it.felixvision.tv.ui.components.QuickLock
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -447,7 +453,17 @@ fun FvpMainScreen(
     // ogni avvio), l'archivio dice cosa è nascosto per server+utente.
     // `null` = archivio dell'account corrente non ancora letto: finché la
     // sessione è bloccata non si mostra nulla (né altro account né dati vecchi).
-    val unlocked by container.protectedSession.unlocked.collectAsState()
+    val sessionVisible by container.protectedSession.unlocked.collectAsState()
+    val unlocked = sessionVisible && container.protectedSession.unlocked.value
+    var lockTick by remember(sessionId) { mutableIntStateOf(0) }
+    var showLock by remember(sessionId) { mutableStateOf(false) }
+    LaunchedEffect(lockTick) {
+        if (lockTick > 0) {
+            showLock = true
+            delay(1_000)
+            showLock = false
+        }
+    }
     val protectedData by rememberProtectedData(
         store = container.protectedContentStore,
         server = currentServer,
@@ -531,8 +547,10 @@ fun FvpMainScreen(
     // Riblocco dalla pagina delle Impostazioni con un player aperto: il player
     // si chiude subito (stessa uscita dell'OK/Indietro, con ripristino del
     // focus nella sezione) e le liste tornano filtrate.
+    var restrictedPlayerId by remember(sessionId) { mutableStateOf<Long?>(null) }
     LaunchedEffect(unlocked) {
-        if (!unlocked && playerSession != null) {
+        if (unlocked) restrictedPlayerId = null
+        if (!unlocked && playerSession != null && playerSession?.id != restrictedPlayerId) {
             playerSession = null
             playerReturnTick += 1
         }
@@ -879,7 +897,9 @@ fun FvpMainScreen(
             .mapValues { (_, target) -> target.headers }
         val queue = m3uSource
             ?.let { source -> resolved.categoryId?.let { container.m3uSourceService.queueFor(source, it) } }
-            .orEmpty()
+            .orEmpty().let { items ->
+                if (unlocked) items else protectedData?.let { ProtectedFilter.filterVodStreams(items, it) }.orEmpty()
+            }
         val queueIndex = queue.indexOfFirst { it.streamId == resolved.streamId }
         playerSession = newPlayerSession(
             PlaybackSource.Movie(
@@ -916,6 +936,7 @@ fun FvpMainScreen(
      */
     fun openContinueSeries(entry: ContinueEntry) {
         val seriesId = entry.seriesId ?: return
+        val startedAtLock = lockTick
         continueLoadingKey = entry.key
         continueErrorMessage = null
         scope.launch {
@@ -926,6 +947,7 @@ fun FvpMainScreen(
             } catch (_: Exception) {
                 null
             }
+            if (startedAtLock != lockTick) return@launch
             continueLoadingKey = null
             if (info == null) {
                 showContinueError("Informazioni della serie non disponibili. Riprova.")
@@ -1028,10 +1050,45 @@ fun FvpMainScreen(
         }
     }
 
+    val performLock by rememberUpdatedState<(QuickLock) -> Unit> { shortcut ->
+        container.protectedSession.lock()
+        container.protectedPageAccess.revoke()
+        val active = playerSession
+        if (active != null) {
+            if (shortcut.restrictPlayer?.invoke(protectedData, catalogState.catalog) == true) {
+                restrictedPlayerId = active.id
+            } else {
+                playerSession = null
+                playerReturnTick++
+            }
+        }
+        // Chiudere anche i pannelli aperti su dati non ancora filtrati.
+        showExitConfirm = false
+        settingsViewModel.onExitCancel()
+        myChannelEdit = null
+        myChannelsTabMenu = false
+        myChannelPicker = null
+        myChannelPickerSelection = emptyList()
+        myChannelPickerConfirm = false
+        liveCategoryEntry = null
+        restoreCategoryFavoriteId = null
+        continueLoadingKey = null
+        lockTick++
+    }
+    val shortcut = remember(sessionId, currentServer, currentUsername) {
+        QuickLock(
+            enabled = { container.protectedSession.unlocked.value || container.protectedPageAccess.isAuthorized },
+            perform = { performLock(it) },
+        )
+    }
+
     // La scheda serie legge da qui la stagione dell'episodio da continuare.
     CompositionLocalProvider(
         LocalContinueEntries provides visibleContinueEntries,
+        LocalQuickLock provides shortcut,
+        LocalLockBadge provides showLock,
     ) {
+    QuickLockHost(lockTick, playerSession != null, scale) {
     FvpNavigationDrawer(
         selected = selectedTab,
         sections = drawerSections,
@@ -1401,7 +1458,7 @@ fun FvpMainScreen(
                 if (showExitConfirm) {
                     val annullaFocus = remember { FocusRequester() }
                     LaunchedEffect(Unit) { annullaFocus.requestFocus() }
-                    Dialog(
+                    QuickLockDialog(
                         onDismissRequest = {
                             showExitConfirm = false
                             scope.launch {
@@ -1455,6 +1512,7 @@ fun FvpMainScreen(
                 }
             }
         }
+    }
     }
 
     playerSession?.let { session ->
@@ -1554,7 +1612,7 @@ fun FvpMainScreen(
             }
         }
         val allIds = groups.flatMap { it.streamIds }
-        Dialog(
+        QuickLockDialog(
             onDismissRequest = { closeMyChannelPicker() },
             // La pagina ha due livelli: Indietro deve prima uscire dalla
             // categoria, e il gesto lo gestisce la pagina. Con il valore

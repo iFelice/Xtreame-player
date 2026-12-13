@@ -242,9 +242,17 @@ sono una riga per ogni account Xtream e **una sola riga per le liste M3U**, con
 
 Nella pagina ogni lista ha la posizione (`M1`, `M2`, …), il nome del file e
 l'interruttore **"Mostra"** (OK accende o spegne quella lista). La **pressione
-lunga** su una riga apre il menu **"Sposta su" / "Sposta giù"**, lo stesso
-comportamento di "I miei canali"; ai bordi del gruppo le voci sono disattivate.
-Indietro torna alla pagina Account.
+lunga** su Mostra avvia il riordino della riga evidenziata: con Su/Giù
+(anche tenuti premuti) la sposti nel suo gruppo. OK salva una volta sola,
+Indietro annulla. Fuori dal riordino, Indietro torna alla pagina Account.
+
+La riga Novità M3U della Home mostra fino a **150** titoli, la categoria
+Film fino a **120**, senza scadenza temporale.
+
+Con i contenuti protetti visibili, **000** (tre pressioni distinte entro 1,5 s)
+riblocca la sessione, revoca l'accesso alla gestione e chiude la riproduzione
+protetta. Un lucchetto appare in basso a destra per un secondo. La scorciatoia
+non sblocca mai e non vale nel PIN o nei campi di testo.
 
 Regole delle posizioni:
 
@@ -1085,7 +1093,7 @@ simulato e implementazioni finte per cifrario e preferenze:
 | `M3uDateIndexSetTest` | ordinamento e Novità con lo storico vero (JVM): pubblicazione in categoria, voce senza data in fondo, ordine del file sempre disponibile, primo inserimento che vince sulla pubblicazione, baseline mai nuova, due liste che non si contaminano, lista aggiunta oggi che non rende nuovi i film noti, lista senza storico che non produce novità |
 | `FilmSectionM3uOrderTest` | categorie M3U in Film (Robolectric): pulsante "Ordina: Data" che passa a "Ordina: Ordine del file" cambiando il primo titolo e salvando la scelta sulla chiave M3U, NOVITÀ delle liste senza pulsante e nell'ordine ricevuto, ordine Xtream della stessa categoria che non viene ereditato |
 | `NovitaM3uRowTest` | riga **NOVITÀ LISTE M3U** in Home (Robolectric): titolo e riga separati da quelli Xtream, ordine ricevuto, OK che riproduce subito senza scheda, stella e segno "visto", riga assente senza novità |
-| `VisibleContentM3uNoveltyTest` | filtro dei contenuti protetti **prima** del taglio (70 novità con 10 nascoste: restano 60 in Home e 120 in Film), ordine di primo inserimento non ricalcolato, sessione bloccata e archivio non letto senza novità, stesse istanze quando non c'è nulla di nascosto |
+| `VisibleContentM3uNoveltyTest` | filtro dei contenuti protetti **prima** del taglio (massimo 150 in Home e 120 in Film), ordine di primo inserimento non ricalcolato, sessione bloccata e archivio non letto senza novità, stesse istanze quando non c'è nulla di nascosto |
 | `MyChannelBulkEditTest` | selezione multipla pura: aggiunta in fondo nell'ordine di scelta con numerazione che continua dopo l'ultimo, canale già presente non duplicato, rimozione in blocco che ricompatta i numeri, interruttore per canale, per gruppo e per l'intero elenco, gruppi per categoria nell'ordine del catalogo con le categorie vuote saltate e i canali senza categoria in "Altri canali", spunte piena/parziale/assente del gruppo, pagina di rimozione che tiene l'ordine personale e lascia rimovibili i canali spariti dal catalogo (JVM, nessun emulatore) |
 | `StillWatchingTest` | "Stai ancora guardando?" puro: silenzio iniziale, avviso al via del terzo episodio automatico e non al secondo, tasto che azzera il conto degli episodi, due ore di riproduzione effettiva che chiedono una volta sola, pausa che non avanza, tasti sparsi che non azzerano le due ore, nuovo contenuto e chiusura del player che ripartono puliti, avanzamenti negativi ignorati (JVM, nessun emulatore) |
 

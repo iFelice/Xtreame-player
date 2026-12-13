@@ -1071,15 +1071,11 @@ class SettingsViewModel(
         }
     }
 
-    /**
-     * "Sposta su" / "Sposta giù" di una lista nella pagina "Liste M3U". La
-     * posizione è il numero dell'etichetta; le spente restano in coda.
-     */
-    fun moveSource(sourceId: String, up: Boolean) {
+    suspend fun moveSourceTo(sourceId: String, target: Int, original: List<Source>) {
         viewModelScope.launch {
-            container.sourceRepository.moveM3u(sourceId, up)
+            container.sourceRepository.moveM3uTo(sourceId, target, original)
             refreshSources()
-        }
+        }.join()
     }
 
     fun refreshServerLabel() {

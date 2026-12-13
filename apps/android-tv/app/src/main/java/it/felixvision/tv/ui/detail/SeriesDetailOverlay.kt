@@ -54,7 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
 import androidx.tv.material3.DenseListItem
@@ -368,7 +368,7 @@ fun SeriesDetailOverlay(
         }
     }
 
-    Dialog(
+    QuickLockDialog(
         // Back è gestito dal BackHandler; onDismissRequest resta per il tap fuori.
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -900,7 +900,7 @@ private fun PlotDialog(
 
     LaunchedEffect(Unit) { closeFocus.requestFocus() }
 
-    Dialog(
+    QuickLockDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(
             dismissOnBackPress = false,

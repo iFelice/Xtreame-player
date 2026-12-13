@@ -29,7 +29,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.window.Dialog
+import it.felixvision.tv.ui.components.QuickLockDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import it.felixvision.tv.data.channels.ChannelPositionField
@@ -159,7 +159,7 @@ fun MyChannelDialog(
         if (confirmingRemove) hasEnteredRemoveConfirmation = true
     }
 
-    Dialog(
+    QuickLockDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
@@ -297,7 +297,7 @@ fun ChannelNumberDialog(
         runCatching { fieldFocus.requestFocus() }
     }
 
-    Dialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
@@ -448,7 +448,7 @@ fun MyChannelsTabMenuDialog(
         runCatching { firstButton.requestFocus() }
     }
 
-    Dialog(
+    QuickLockDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
@@ -521,7 +521,7 @@ fun MyChannelBulkConfirmDialog(
         runCatching { noFocus.requestFocus() }
     }
 
-    Dialog(
+    QuickLockDialog(
         onDismissRequest = onNo,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {

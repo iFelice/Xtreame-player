@@ -35,7 +35,7 @@ data class M3uNoveltySelection(
  *    del limite, altrimenti una voce nascosta occuperebbe un posto visibile;
  * 3. **ordine**: primo inserimento decrescente, poi titolo, poi identificativo.
  *    Il titolo e l'identificativo rendono l'ordine stabile a parità di data;
- * 4. **limite** totale: 120 in Film, 60 in Home, senza quota per lista.
+ * 4. **limite** totale: 120 in Film, 150 in Home, senza quota per lista.
  *
  * I film restano nelle loro categorie: qui si costruisce una vista in più.
  */

@@ -39,7 +39,7 @@ data class VisibleContent(
     val pending: Boolean = false,
     /**
      * Novità delle liste M3U già senza i contenuti protetti, **non ancora
-     * tagliate**: il tetto è diverso in Home (60) e in Film (120), e il taglio
+     * tagliate**: il tetto è diverso in Home (150) e in Film (120), e il taglio
      * va fatto dopo il filtro, altrimenti una voce nascosta occuperebbe un
      * posto visibile.
      */
@@ -164,7 +164,7 @@ fun m3uFilmNovelties(candidates: List<M3uDateNovelty>): List<VodStream> =
     ).items.map { it.stream }
 
 /**
- * Film di Novità M3U per la riga della Home: tetto di 60, applicato **dopo** il
+ * Film di Novità M3U per la riga della Home: tetto di 150, applicato **dopo** il
  * filtro dei contenuti protetti fatto da [VisibleContent].
  */
 fun m3uHomeNovelties(candidates: List<M3uDateNovelty>): List<VodStream> =
