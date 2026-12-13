@@ -2,7 +2,7 @@
   {
     "nome": "Server principale",
     "codici": ["001"],
-    "server": "http://reload.loginflash.com",
+    "server": "http://reload.loginflash.com"
   },
   {
     "nome": "Server 2",
