@@ -453,8 +453,7 @@ fun FvpMainScreen(
     // ogni avvio), l'archivio dice cosa è nascosto per server+utente.
     // `null` = archivio dell'account corrente non ancora letto: finché la
     // sessione è bloccata non si mostra nulla (né altro account né dati vecchi).
-    val sessionVisible by container.protectedSession.unlocked.collectAsState()
-    val unlocked = sessionVisible && container.protectedSession.unlocked.value
+    val unlocked by container.protectedSession.unlocked.collectAsState()
     var lockTick by remember(sessionId) { mutableIntStateOf(0) }
     var showLock by remember(sessionId) { mutableStateOf(false) }
     LaunchedEffect(lockTick) {
