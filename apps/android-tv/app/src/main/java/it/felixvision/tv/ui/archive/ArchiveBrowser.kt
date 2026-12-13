@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
@@ -59,6 +60,7 @@ import it.felixvision.tv.ui.components.EmptyState
 import it.felixvision.tv.ui.components.ErrorState
 import it.felixvision.tv.ui.components.FvpSecondaryButton
 import it.felixvision.tv.ui.components.LoadingState
+import it.felixvision.tv.ui.components.QuickLockDialog
 import it.felixvision.tv.ui.components.UiScale
 import it.felixvision.tv.ui.theme.FvpColors
 import it.felixvision.tv.ui.theme.settingsRowSpacing
@@ -380,17 +382,28 @@ fun ArchiveBrowser(
         }
 
         viewerPhotos?.let { photos ->
-            ArchivePhotoViewer(
-                photos = photos,
-                startIndex = viewerStart,
-                credentials = credentials,
-                loader = rememberArchivePhotoLoader(dav),
-                slideshowSeconds = slideshowSeconds,
-                scale = scale,
-                onSlideshowSecondsChange = onSlideshowSecondsChange,
-                onBack = { viewerPhotos = null },
-                onFocusReturn = { viewed -> focusTarget = viewed.url },
-            )
+            // Come per il player, la finestra copre anche il menu laterale.
+            // Il visualizzatore gestisce Indietro e restituisce l'ultima foto vista.
+            QuickLockDialog(
+                onDismissRequest = { viewerPhotos = null },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false,
+                    dismissOnClickOutside = false,
+                ),
+            ) {
+                ArchivePhotoViewer(
+                    photos = photos,
+                    startIndex = viewerStart,
+                    credentials = credentials,
+                    loader = rememberArchivePhotoLoader(dav),
+                    slideshowSeconds = slideshowSeconds,
+                    scale = scale,
+                    onSlideshowSecondsChange = onSlideshowSecondsChange,
+                    onBack = { viewerPhotos = null },
+                    onFocusReturn = { viewed -> focusTarget = viewed.url },
+                )
+            }
         }
 
         if (switchDialogOpen) {

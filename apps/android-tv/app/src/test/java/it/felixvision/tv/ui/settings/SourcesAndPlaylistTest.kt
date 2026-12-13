@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -139,6 +140,10 @@ class SourcesAndPlaylistTest {
         repeat(2) { attempt ->
             rule.onNodeWithTag("settings_m3u_toggle_s1").assertIsFocused()
             press(Key.Menu) // stesso gestore della pressione lunga
+            rule.onNodeWithText("Attiva").assertDoesNotExist()
+            rule.onNodeWithText("Spenta").assertDoesNotExist()
+            rule.onNodeWithTag("settings_m3u_status_s2").assertTextEquals("Abilitata")
+            rule.onNodeWithTag("settings_m3u_status_s4").assertTextEquals("Disabilitata")
             repeat(3) { press(Key.DirectionDown) }
             rule.onNodeWithTag("settings_m3u_title_s1").assertTextEquals("M3 · lista1")
             assertEquals(0, saves)

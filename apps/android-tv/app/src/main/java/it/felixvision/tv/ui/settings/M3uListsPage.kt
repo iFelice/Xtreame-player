@@ -284,19 +284,24 @@ internal fun M3uListsPage(
                         modifier = Modifier.testTag("settings_m3u_title_${source.id}"),
                     )
                     Text(
-                        text = if (moving) "▲ ▼ Sposta   ·   OK Conferma   ·   Indietro Annulla" else Sources.statusLabel(source),
+                        text = if (moving) "Su/Giù Sposta   ·   OK Conferma   ·   Indietro Annulla" else Sources.statusLabel(source),
                         color = FvpColors.TextSecondary,
                         fontSize = scale.settingsRowText,
                         modifier = Modifier.testTag("settings_m3u_status_${source.id}"),
                     )
                 }
-                if (movingId != null) {
-                    Text(
-                        text = if (moving) "▲  MUOVI  ▼" else if (source.enabled) "Attiva" else "Spenta",
-                        color = if (moving) FvpColors.GreenFocus else FvpColors.TextSecondary,
-                        fontSize = scale.settingsRowText,
-                    )
-                } else FvpCheckboxButton(
+                if (moving) {
+                    // Le liste non selezionate hanno già lo stato sotto il nome.
+                    val dimmed = FvpColors.TextSecondary.copy(alpha = 0.4f)
+                    val up = original.getOrNull(target - 1)?.enabled == source.enabled
+                    val down = original.getOrNull(target + 1)?.enabled == source.enabled
+                    val green = FvpColors.GreenFocus
+                    Row(horizontalArrangement = Arrangement.spacedBy(scale.dp(10f))) {
+                        Text("▲", color = if (up) green else dimmed, fontSize = scale.settingsRowText)
+                        Text("MUOVI", color = green, fontSize = scale.settingsRowText)
+                        Text("▼", color = if (down) green else dimmed, fontSize = scale.settingsRowText)
+                    }
+                } else if (movingId == null) FvpCheckboxButton(
                     text = SETTINGS_SOURCE_TOGGLE_LABEL,
                     checked = source.enabled,
                     onCheckedChange = { enabled ->
