@@ -84,7 +84,17 @@ jobs:
           export FVP_KEYSTORE_PATH="$KEYSTORE"
           export FVP_VERSION_CODE="$((FVP_VERSION_CODE + 100))"
 
-          ./gradlew test assembleRelease lint
+          for attempt in 1 2 3; do
+            if ./gradlew test assembleRelease lint; then
+              break
+            fi
+            if [[ "$attempt" == "3" ]]; then
+              echo "Gradle build failed after 3 attempts." >&2
+              exit 1
+            fi
+            echo "Gradle build attempt $attempt failed; retrying in $((attempt * 15)) seconds." >&2
+            sleep "$((attempt * 15))"
+          done
 
           APK="app/build/outputs/apk/release/app-release.apk"
           cp "$APK" "$RUNNER_TEMP/FelixVP.apk"
