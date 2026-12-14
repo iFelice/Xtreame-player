@@ -1049,6 +1049,8 @@ class PlayerEngine(
 
     /** Vero quando la coda è quella dell'archivio (Successivo/Precedente attivi). */
     val hasArchiveQueue: Boolean get() = archiveQueue.isNotEmpty()
+    val archiveQueueIndex: Int get() = if (archiveQueue.isEmpty()) -1 else archiveIndex
+    val archiveQueueSize: Int get() = archiveQueue.size
 
     private fun playerPosition(): Long =
         archivePlayer?.positionMillis ?: exoPlayer?.currentPosition ?: state.positionMillis

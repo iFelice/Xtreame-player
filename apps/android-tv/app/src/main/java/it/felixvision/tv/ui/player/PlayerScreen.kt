@@ -955,6 +955,13 @@ fun PlayerScreen(
                     videoTransform = videoTransform.takeIf { videoToolsAvailable },
                     speedFocusRequester = speedFocus,
                     onPlaybackSpeed = engine::openSpeedPanel,
+                    queueControls = when {
+                        engine.hasArchiveQueue -> PlayerQueueControls(engine.archiveQueueIndex, engine.archiveQueueSize, state.isReady)
+                        engine.hasMovieQueue -> PlayerQueueControls(engine.movieQueueIndex, engine.movieQueueSize, state.isReady)
+                        else -> null
+                    },
+                    onPreviousVideo = { if (engine.hasArchiveQueue) engine.previousArchive() else engine.previousMovie() },
+                    onNextVideo = { if (engine.hasArchiveQueue) engine.nextArchive() else engine.nextMovie() },
                     onResetVideoTransform = {
                         speedFocus.requestFocus()
                         videoTransform = videoTransform.reset()

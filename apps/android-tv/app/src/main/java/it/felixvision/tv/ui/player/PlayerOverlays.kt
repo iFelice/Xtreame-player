@@ -59,6 +59,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -434,6 +436,12 @@ fun PlayerChannelListOverlay(
     }
 }
 
+/** Posizione della coda: i pulsanti ai bordi non escono dal player. */
+data class PlayerQueueControls(val index: Int, val size: Int, val ready: Boolean = true) {
+    val hasPrevious: Boolean get() = ready && index > 0 && index < size
+    val hasNext: Boolean get() = ready && index >= 0 && index < size - 1
+}
+
 /** Barra film/episodi: titolo, tempi, avanzamento e pulsanti tracce. */
 @Composable
 fun PlayerControlsBar(
@@ -457,9 +465,24 @@ fun PlayerControlsBar(
     speedFocusRequester: FocusRequester? = null,
     onPlaybackSpeed: () -> Unit = {},
     onResetVideoTransform: () -> Unit = {},
+    queueControls: PlayerQueueControls? = null,
+    onPreviousVideo: () -> Unit = {},
+    onNextVideo: () -> Unit = {},
 ) {
     var progressFocused by remember { mutableStateOf(false) }
     val archive = videoTransform != null
+    val playFocus = remember { FocusRequester() }
+    val previousFocus = remember { FocusRequester() }
+    val nextFocus = remember { FocusRequester() }
+    val localSpeedFocus = remember { FocusRequester() }
+    val firstActionFocus = if (archive) speedFocusRequester ?: localSpeedFocus else audioFocusRequester
+    fun focusLastQueueAction() {
+        when {
+            queueControls?.hasNext == true -> nextFocus.requestFocus()
+            queueControls?.hasPrevious == true -> previousFocus.requestFocus()
+            else -> playFocus.requestFocus()
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -480,8 +503,65 @@ fun PlayerControlsBar(
             )
         }
         Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = scale.dp(4f)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(scale.dp(6f)),
+        ) {
+            if (queueControls != null) {
+                fun navigationKeys(onLeft: () -> Unit, onRight: () -> Unit): Modifier =
+                    Modifier.onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft -> { onLeft(); true }
+                            Key.DirectionRight -> { onRight(); true }
+                            Key.DirectionDown -> { firstActionFocus.requestFocus(); true }
+                            Key.DirectionUp -> true
+                            else -> false
+                        }
+                    }
+                FvpCompactButton(
+                    text = if (state.isPlaying) "❚❚" else "▶",
+                    onClick = onTogglePlay,
+                    scale = scale,
+                    modifier = Modifier.focusRequester(playFocus)
+                        .then(navigationKeys({}, {
+                            when {
+                                queueControls.hasPrevious -> previousFocus.requestFocus()
+                                queueControls.hasNext -> nextFocus.requestFocus()
+                                else -> progressFocusRequester.requestFocus()
+                            }
+                        }))
+                        .semantics { contentDescription = if (state.isPlaying) "Pausa" else "Riproduci" }
+                        .testTag("player_queue_play"),
+                )
+                FvpCompactButton(
+                    text = "⏮",
+                    onClick = onPreviousVideo,
+                    scale = scale,
+                    enabled = queueControls.hasPrevious,
+                    modifier = Modifier.focusRequester(previousFocus)
+                        .then(navigationKeys({ playFocus.requestFocus() }, {
+                            if (queueControls.hasNext) nextFocus.requestFocus() else progressFocusRequester.requestFocus()
+                        }))
+                        .semantics { contentDescription = "Video precedente" }
+                        .testTag("player_previous_video"),
+                )
+                FvpCompactButton(
+                    text = "⏭",
+                    onClick = onNextVideo,
+                    scale = scale,
+                    enabled = queueControls.hasNext,
+                    modifier = Modifier.focusRequester(nextFocus)
+                        .then(navigationKeys({
+                            if (queueControls.hasPrevious) previousFocus.requestFocus() else playFocus.requestFocus()
+                        }, { progressFocusRequester.requestFocus() }))
+                        .semantics { contentDescription = "Video successivo" }
+                        .testTag("player_next_video"),
+                )
+            }
+            Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .padding(scale.dp(3f))
                 .focusRequester(progressFocusRequester)
                 .onFocusChanged { progressFocused = it.isFocused }
@@ -491,8 +571,8 @@ fun PlayerControlsBar(
                         Key.DirectionCenter, Key.Enter -> { onTogglePlay(); true }
                         Key.DirectionLeft -> { onSeek(-1); true }
                         Key.DirectionRight -> { onSeek(1); true }
-                        Key.DirectionDown -> { audioFocusRequester.requestFocus(); true }
-                        Key.DirectionUp -> true
+                        Key.DirectionDown -> { firstActionFocus.requestFocus(); true }
+                        Key.DirectionUp -> { if (queueControls != null) focusLastQueueAction(); true }
                         else -> false
                     }
                 }
@@ -501,11 +581,13 @@ fun PlayerControlsBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(scale.dp(10f)),
         ) {
-            Text(
-                text = if (state.isPlaying) "▶" else "❚❚",
-                color = FvpColors.TextPrimary,
-                modifier = Modifier.testTag("player_play_state"),
-            )
+            if (queueControls == null) {
+                Text(
+                    text = if (state.isPlaying) "▶" else "❚❚",
+                    color = FvpColors.TextPrimary,
+                    modifier = Modifier.testTag("player_play_state"),
+                )
+            }
             Text(
                 text = PlaybackFormatting.formatTime(state.positionMillis),
                 color = FvpColors.TextSecondary,
@@ -552,6 +634,7 @@ fun PlayerControlsBar(
                 fontSize = scale.sp(14f),
             )
         }
+        }
         // In Archivio l'ora condivide la riga della traccia, non lo spazio
         // tra il pulsante Velocità, i simboli e Ripristina.
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -575,14 +658,22 @@ fun PlayerControlsBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(scale.dp(if (archive) 8f else 12f)),
         ) {
-            FvpCompactButton(
-                text = "Audio",
-                onClick = onAudio,
-                scale = scale,
-                modifier = Modifier
-                    .focusRequester(audioFocusRequester)
-                    .testTag("player_audio_button"),
-            )
+            if (archive) {
+                FvpCompactButton(
+                    text = "Velocità ${PlaybackSpeed.label(state.speedTenths)}",
+                    onClick = onPlaybackSpeed,
+                    scale = scale,
+                    modifier = Modifier.focusRequester(speedFocusRequester ?: localSpeedFocus)
+                        .testTag("player_speed_button"),
+                )
+            } else {
+                FvpCompactButton(
+                    text = "Audio",
+                    onClick = onAudio,
+                    scale = scale,
+                    modifier = Modifier.focusRequester(audioFocusRequester).testTag("player_audio_button"),
+                )
+            }
             FvpCompactButton(
                 text = "Sottotitoli",
                 onClick = onSubtitles,
@@ -606,12 +697,10 @@ fun PlayerControlsBar(
             )
             if (videoTransform != null) {
                 FvpCompactButton(
-                    text = "Velocità ${PlaybackSpeed.label(state.speedTenths)}",
-                    onClick = onPlaybackSpeed,
+                    text = "Audio",
+                    onClick = onAudio,
                     scale = scale,
-                    modifier = Modifier
-                        .then(if (speedFocusRequester != null) Modifier.focusRequester(speedFocusRequester) else Modifier)
-                        .testTag("player_speed_button"),
+                    modifier = Modifier.focusRequester(audioFocusRequester).testTag("player_audio_button"),
                 )
                 ArchiveTransformLegend(scale)
                 if (videoTransform.isTransformed) {

@@ -14,6 +14,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -193,4 +195,99 @@ class PlayerControlsBarTest {
         rule.onNodeWithTag("player_speed_button").assertDoesNotExist()
         rule.onNodeWithTag("player_video_transform_reset").assertDoesNotExist()
     }
+    @Test
+    fun `queue focus skips disabled endpoints and preserves seek and lower controls`() {
+        var index by mutableStateOf(1)
+        var size by mutableStateOf(3)
+        var archive by mutableStateOf(false)
+        var ready by mutableStateOf(true)
+        var previous = 0
+        var next = 0
+        var toggles = 0
+        val seeks = mutableListOf<Int>()
+        rule.setContent {
+            val progress = remember { FocusRequester() }
+            val audio = remember { FocusRequester() }
+            val speed = remember { FocusRequester() }
+            LaunchedEffect(Unit) { withFrameNanos { }; progress.requestFocus() }
+            FvpTheme {
+                PlayerControlsBar(
+                    state = PlayerUiState(isPlaying = true, durationMillis = 120_000L),
+                    scale = UiScale(1f),
+                    audioFocusRequester = audio,
+                    progressFocusRequester = progress,
+                    videoTransform = if (archive) PlayerVideoTransform() else null,
+                    speedFocusRequester = speed,
+                    queueControls = PlayerQueueControls(index, size, ready),
+                    onTogglePlay = { toggles++ },
+                    onSeek = { seeks += it },
+                    onAudio = {}, onSubtitles = {}, onVolume = {}, onFormat = {},
+                    onPreviousVideo = { previous++ }, onNextVideo = { next++ },
+                    modifier = Modifier.width(960.dp),
+                )
+            }
+        }
+        val progress = rule.onNodeWithTag("player_progress")
+        val play = rule.onNodeWithTag("player_queue_play")
+        val prev = rule.onNodeWithTag("player_previous_video")
+        val nxt = rule.onNodeWithTag("player_next_video")
+        progress.assertIsFocused()
+        progress.performKeyInput { pressKey(Key.DirectionLeft); pressKey(Key.DirectionRight) }
+        rule.runOnIdle { assertEquals(listOf(-1, 1), seeks) }
+        progress.performKeyInput { pressKey(Key.DirectionUp) }
+        nxt.assertIsFocused()
+        nxt.performKeyInput { pressKey(Key.DirectionLeft) }
+        prev.assertIsFocused()
+        prev.performKeyInput { pressKey(Key.DirectionLeft) }
+        play.assertIsFocused()
+        play.performKeyInput { pressKey(Key.DirectionCenter); pressKey(Key.DirectionRight) }
+        prev.assertIsFocused()
+        prev.performKeyInput { pressKey(Key.DirectionCenter); pressKey(Key.DirectionRight) }
+        nxt.assertIsFocused()
+        nxt.performKeyInput { pressKey(Key.DirectionCenter); pressKey(Key.DirectionRight) }
+        progress.assertIsFocused()
+        rule.runOnIdle { assertEquals(1, toggles); assertEquals(1, previous); assertEquals(1, next) }
+        progress.performKeyInput { pressKey(Key.DirectionDown) }
+        rule.onNodeWithTag("player_audio_button").assertIsFocused()
+        rule.onNodeWithTag("player_audio_button").performKeyInput { pressKey(Key.DirectionUp) }
+        progress.assertIsFocused()
+        // Primo elemento: Precedente non riceve il focus.
+        rule.runOnIdle { index = 0 }
+        prev.assertIsNotEnabled()
+        nxt.assertIsEnabled()
+        progress.performKeyInput { pressKey(Key.DirectionUp) }
+        nxt.assertIsFocused()
+        nxt.performKeyInput { pressKey(Key.DirectionLeft) }
+        play.assertIsFocused()
+        play.performKeyInput { pressKey(Key.DirectionRight) }
+        nxt.assertIsFocused()
+        nxt.performKeyInput { pressKey(Key.DirectionRight) }
+        progress.assertIsFocused()
+        // Ultimo elemento: Successivo non riceve il focus.
+        rule.runOnIdle { index = 2 }
+        nxt.assertIsNotEnabled()
+        progress.performKeyInput { pressKey(Key.DirectionUp) }
+        prev.assertIsFocused()
+        prev.performKeyInput { pressKey(Key.DirectionRight) }
+        progress.assertIsFocused()
+        // Un solo elemento o caricamento: entrambi disabilitati, focus su Play.
+        rule.runOnIdle { index = 0; size = 1 }
+        prev.assertIsNotEnabled(); nxt.assertIsNotEnabled()
+        progress.performKeyInput { pressKey(Key.DirectionUp) }
+        play.assertIsFocused()
+        play.performKeyInput { pressKey(Key.DirectionRight) }
+        progress.assertIsFocused()
+        rule.runOnIdle { index = 1; size = 3; ready = false }
+        prev.assertIsNotEnabled(); nxt.assertIsNotEnabled()
+        // WebDAV: il primo comando sotto la timeline è Velocità, non Audio.
+        rule.runOnIdle { archive = true; ready = true }
+        progress.performKeyInput { pressKey(Key.DirectionDown) }
+        val speed = rule.onNodeWithTag("player_speed_button")
+        speed.assertIsFocused()
+        val audio = rule.onNodeWithTag("player_audio_button")
+        assertTrue(speed.fetchSemanticsNode().boundsInRoot.left < audio.fetchSemanticsNode().boundsInRoot.left)
+        speed.performKeyInput { pressKey(Key.DirectionUp) }
+        progress.assertIsFocused()
+    }
+
 }
