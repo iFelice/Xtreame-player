@@ -120,6 +120,13 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
+    // Robolectric risolve l'SDK indipendentemente dai repository Gradle.
+    // Usa lo stesso endpoint Maven Central configurato in settings.gradle.kts,
+    // evitando il repo1 che in CI può rispondere 429.
+    systemProperty(
+        "robolectric.dependency.repo.url",
+        System.getProperty("robolectric.dependency.repo.url") ?: "https://repo.maven.apache.org/maven2",
+    )
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
