@@ -172,6 +172,7 @@ fun GuideTvSection(
     onChannelFocusRestored: () -> Unit = {},
     onPlayFullscreen: (LiveStream, GuideCategory, List<LiveStream>) -> Unit = { _, _, _ -> },
     previewPlayerFactory: GuidePreviewPlayerFactory = Media3GuidePreviewPlayerFactory,
+    onPreviewPlayingChange: (Boolean) -> Unit = {},
     /** Volume unico dell'app: la Guida legge e scrive lo stesso archivio del player. */
     volumeStore: VolumeStore? = null,
 ) {
@@ -205,6 +206,9 @@ fun GuideTvSection(
     }
     var previewStreamId by remember { mutableStateOf<String?>(null) }
     var pendingFullscreen by remember { mutableStateOf<PendingGuidePlayer?>(null) }
+    val latestPreviewCallback by rememberUpdatedState(onPreviewPlayingChange)
+    LaunchedEffect(previewStreamId) { latestPreviewCallback(previewStreamId != null) }
+    DisposableEffect(Unit) { onDispose { latestPreviewCallback(false) } }
 
     val guideFlow = remember(guideDataSource, server, username) {
         guideDataSource?.observe(server, username) ?: flowOf(GuideEpgSnapshot())

@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
+import it.felixvision.tv.ui.components.LocalCatalogShortcutExcluded
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -384,6 +386,7 @@ fun ArchiveBrowser(
         viewerPhotos?.let { photos ->
             // Come per il player, la finestra copre anche il menu laterale.
             // Il visualizzatore gestisce Indietro e restituisce l'ultima foto vista.
+            CompositionLocalProvider(LocalCatalogShortcutExcluded provides true) {
             QuickLockDialog(
                 onDismissRequest = { viewerPhotos = null },
                 properties = DialogProperties(
@@ -403,6 +406,7 @@ fun ArchiveBrowser(
                     onBack = { viewerPhotos = null },
                     onFocusReturn = { viewed -> focusTarget = viewed.url },
                 )
+            }
             }
         }
 
