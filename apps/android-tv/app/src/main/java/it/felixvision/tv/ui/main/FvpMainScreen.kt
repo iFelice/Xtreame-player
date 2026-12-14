@@ -42,6 +42,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.rememberUpdatedState
 import it.felixvision.tv.data.protection.ProtectedFilter
+import it.felixvision.tv.ui.components.CatalogShortcut
+import it.felixvision.tv.ui.components.LocalCatalogShortcut
+import it.felixvision.tv.ui.settings.CatalogRefreshDialogContent
 import it.felixvision.tv.ui.components.LocalQuickLock
 import it.felixvision.tv.ui.components.LocalLockBadge
 import it.felixvision.tv.ui.components.QuickLockHost
@@ -227,6 +230,8 @@ fun FvpMainScreen(
     var liveCategoryEntry by remember(sessionId, currentServer, currentUsername) { mutableStateOf<FavoriteItem?>(null) }
     var restoreCategoryFavoriteId by remember(sessionId, currentServer, currentUsername) { mutableStateOf<String?>(null) }
     var showExitConfirm by remember(sessionId) { mutableStateOf(false) }
+    var showShortcutCatalogDialog by remember(sessionId) { mutableStateOf(false) }
+    var guidePreviewPlaying by remember(sessionId) { mutableStateOf(false) }
     var playerSession by remember(sessionId, currentServer, currentUsername) { mutableStateOf<PlayerSession?>(null) }
     var playerReturnTick by remember(sessionId) { mutableIntStateOf(0) }
     var returnArchiveVideo by remember(sessionId) { mutableStateOf<ArchiveEntry?>(null) }
@@ -1081,10 +1086,20 @@ fun FvpMainScreen(
         )
     }
 
+    val refreshEnabled by rememberUpdatedState(playerSession == null && !(selectedTab == DrawerSection.GuidaTv && guidePreviewPlaying) && !showShortcutCatalogDialog)
+    val refreshAction by rememberUpdatedState<() -> Unit> {
+        showShortcutCatalogDialog = true
+        if (!catalogState.isRefreshing && !catalogState.isLoading) catalogViewModel.refreshManual()
+    }
+    val catalogShortcut = remember(sessionId) {
+        CatalogShortcut(enabled = { refreshEnabled }, run = { refreshAction() })
+    }
+
     // La scheda serie legge da qui la stagione dell'episodio da continuare.
     CompositionLocalProvider(
         LocalContinueEntries provides visibleContinueEntries,
         LocalQuickLock provides shortcut,
+        LocalCatalogShortcut provides catalogShortcut,
         LocalLockBadge provides showLock,
     ) {
     QuickLockHost(lockTick, playerSession != null, scale) {
@@ -1185,6 +1200,7 @@ fun FvpMainScreen(
                         focusChannelId = guideReturnChannelId,
                         focusChannelTick = guideReturnTick,
                         onChannelFocusRestored = { guideReturnChannelId = null },
+                        onPreviewPlayingChange = { guidePreviewPlaying = it },
                         onPlayFullscreen = { channel, category, categoryStreams ->
                             playLiveFromGuide(channel, category, categoryStreams)
                         },
@@ -1673,4 +1689,19 @@ fun FvpMainScreen(
         }
     }
     }
+    if (showShortcutCatalogDialog) {
+        QuickLockDialog(
+            onDismissRequest = { showShortcutCatalogDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            BackHandler { showShortcutCatalogDialog = false }
+            CatalogRefreshDialogContent(
+                catalogSections = catalogState.refreshSections,
+                catalogRefreshing = catalogState.isRefreshing || catalogState.isLoading,
+                scale = scale,
+                onDismiss = { showShortcutCatalogDialog = false },
+            )
+        }
+    }
+
 }

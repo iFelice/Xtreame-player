@@ -75,7 +75,7 @@ internal fun Modifier.excludeQuickLock(): Modifier {
  * Il player vive fuori da questa chiave per non riavviare i contenuti consentiti. */
 @Composable
 internal fun QuickLockHost(tick: Int, playerOpen: Boolean, scale: UiScale, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().quickLockKeys()) {
+    Box(Modifier.fillMaxSize().catalogShortcutKeys().quickLockKeys()) {
         key(tick) { content() }
         if (!playerOpen) LockBadge(scale, Modifier.align(Alignment.BottomEnd))
     }
@@ -89,7 +89,7 @@ internal fun QuickLockDialog(
     content: @Composable () -> Unit,
 ) {
     Dialog(onDismissRequest, properties) {
-        Box(Modifier.quickLockKeys(), propagateMinConstraints = true) { content() }
+        Box(Modifier.catalogShortcutKeys().quickLockKeys(), propagateMinConstraints = true) { content() }
     }
 }
 
